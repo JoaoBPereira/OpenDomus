@@ -323,7 +323,7 @@
 
   .gateMain {
     position: relative;
-    width: 26vw;
+    width: 24.4vw;
     min-height: 0;
 
     @include mobile {

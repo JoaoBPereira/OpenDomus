@@ -184,6 +184,64 @@ export const getWeather = async (): Promise<WeatherResponse> => {
     return authenticatedFetch<WeatherResponse>("weather/ipma");
 };
 
+// ============= Thermostat APIs =============
+
+export const setTargetTemperature = async (deviceId: number, temperature: number) => {
+    return authenticatedFetch<{ message: string }>(`devices/${deviceId}/targetTemperature`, "POST", { temperature });
+};
+
+// ============= Device and Automation APIs =============
+
+export interface Device {
+    id: number;
+    name: string;
+    url: string;
+}
+
+/** Only the fields the dashboard uses; see AutomationNode in the backend for the others */
+export interface AutomationNode {
+    id: string;
+    type: string;
+    cron?: string;
+    /** Instead of cron: runs once on this date */
+    at?: string;
+    method?: string;
+    url?: string;
+    body?: string;
+    headers?: Record<string, string>;
+    ui?: { position: { x: number; y: number } };
+}
+
+export interface Automation {
+    id: number;
+    name: string;
+    enabled: boolean;
+    graph: {
+        nodes: AutomationNode[];
+        edges: { from: string; to: string }[];
+    };
+}
+
+export const getDevices = async (): Promise<Device[]> => {
+    return authenticatedFetch<Device[]>("getDevices");
+};
+
+export const getAutomations = async (): Promise<Automation[]> => {
+    return authenticatedFetch<Automation[]>("automations");
+};
+
+export const createAutomation = async (automation: Omit<Automation, "id">) => {
+    return authenticatedFetch<Automation>("automations", "POST", automation);
+};
+
+export const updateAutomation = async (id: number, automation: Omit<Automation, "id">) => {
+    return authenticatedFetch<Automation>(`automations/${id}`, "PUT", automation);
+};
+
+export const deleteAutomation = async (id: number) => {
+    return authenticatedFetch<{ message: string }>(`automations/${id}`, "DELETE");
+};
+
 // ============= Helper Types =============
 
 export interface Tag {

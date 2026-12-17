@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -63,23 +64,32 @@ func (manager *AutomationsManager) Start(ctx context.Context) error {
 	manager.mutex.Lock()
 	defer manager.mutex.Unlock()
 	for _, automation := range automations {
-		if !automation.Enabled {
-			continue
-		}
-		if err := validateGraph(automation.Graph); err != nil {
-			slog.Error("automation skipped", "id", automation.ID, "name", automation.Name, "err", err)
-			continue
-		}
-		running := newRunningAutomation(automation)
-		for _, node := range automation.Graph.Nodes {
-			if job := manager.scheduleNode(running, node); job != nil {
-				running.jobs = append(running.jobs, job)
-			}
-		}
-		manager.running = append(manager.running, running)
+		manager.startOne(automation)
 	}
 	slog.Info("automations started", "count", len(manager.running))
 	return nil
+}
+
+// startOne runs the automation when it is enabled. The caller holds the mutex.
+func (manager *AutomationsManager) startOne(automation models.Automation) {
+	if !automation.Enabled {
+		return
+	}
+	if err := validateGraph(automation.Graph); err != nil {
+		slog.Error("automation skipped", "id", automation.ID, "name", automation.Name, "err", err)
+		return
+	}
+	running := newRunningAutomation(automation)
+	manager.running = append(manager.running, running)
+	if isOneTime(automation.Graph) {
+		go manager.runOneTime(running, nil)
+		return
+	}
+	for _, node := range automation.Graph.Nodes {
+		if job := manager.scheduleNode(running, node); job != nil {
+			running.jobs = append(running.jobs, job)
+		}
+	}
 }
 
 // scheduleNode starts the job that fires a timer, sunrise or sunset node. The other nodes have
@@ -115,21 +125,30 @@ func (manager *AutomationsManager) Stop() {
 	manager.mutex.Lock()
 	defer manager.mutex.Unlock()
 	for _, running := range manager.running {
-		for _, job := range running.jobs {
-			job.Cancel()
-		}
-		for _, wait := range running.waits {
-			wait.Stop()
-		}
-		running.stopped = true
+		running.stop()
 	}
 	manager.running = nil
 }
 
-// Reload restarts the automations after a change in the database
-func (manager *AutomationsManager) Reload(ctx context.Context) error {
-	manager.Stop()
-	return manager.Start(ctx)
+func (running *runningAutomation) stop() {
+	for _, job := range running.jobs {
+		job.Cancel()
+	}
+	for _, wait := range running.waits {
+		wait.Stop()
+	}
+	running.stopped = true
+}
+
+// stopOne stops one automation; the others keep their delays and states. The caller holds the mutex.
+func (manager *AutomationsManager) stopOne(id int) {
+	manager.running = slices.DeleteFunc(manager.running, func(running *runningAutomation) bool {
+		if running.ID != id {
+			return false
+		}
+		running.stop()
+		return true
+	})
 }
 
 // TagValueChanged evaluates the automations that watch the tag (TagsManager calls it)
@@ -223,8 +242,9 @@ func (manager *AutomationsManager) lastValue(tagID int) models.TagValue {
 	return tag.GetLatestValue()
 }
 
-// runAction does the action; name is "automation: action" in words, used in the logs
-func (manager *AutomationsManager) runAction(log *slog.Logger, node models.AutomationNode, name string) {
+// runAction does the action; name is "automation: action" in words, used in the logs. Only a failed
+// HTTP request or an unknown device is an error: the others report their own failures.
+func (manager *AutomationsManager) runAction(log *slog.Logger, node models.AutomationNode, name string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), jobTimeout)
 	defer cancel()
 
@@ -236,7 +256,7 @@ func (manager *AutomationsManager) runAction(log *slog.Logger, node models.Autom
 		device := manager.devices.PowerDevice(node.DeviceID)
 		if device == nil {
 			log.Error(name+": not done, it is not a power device", "device", node.DeviceID)
-			return
+			return ErrNotFound
 		}
 		// skip the request when the relay is already in the wanted state; an unknown state still sends it
 		on, err := device.RelayOn(ctx)
@@ -244,7 +264,7 @@ func (manager *AutomationsManager) runAction(log *slog.Logger, node models.Autom
 			log.Warn(name+": its state is unknown, sending anyway", "err", err)
 		} else if on == node.On {
 			log.Info(name + ": nothing sent, it is already " + pick(on, "on - ", "off - "))
-			return
+			return nil
 		}
 		if node.On {
 			device.TurnOn(ctx)
@@ -254,12 +274,14 @@ func (manager *AutomationsManager) runAction(log *slog.Logger, node models.Autom
 		// TurnOn/TurnOff report their own failures, so this only says the command went out
 		log.Info(name + ": command sent")
 	case models.NodeHTTP:
-		if _, status, err := manager.http.Do(ctx, cmp.Or(node.Method, http.MethodGet), node.URL, node.Body, node.Headers); err != nil {
-			log.Error(name + ": failed", "status", status, "err", err)
-		} else {
-			log.Info(name + ": done", "status", status)
+		_, status, err := manager.http.Do(ctx, cmp.Or(node.Method, http.MethodGet), node.URL, node.Body, node.Headers)
+		if err != nil {
+			log.Error(name+": failed", "status", status, "err", err)
+			return err
 		}
+		log.Info(name+": done", "status", status)
 	}
+	return nil
 }
 
 // ValidateAutomation is the check of the REST handlers before saving
@@ -305,10 +327,13 @@ func (manager *AutomationsManager) DeleteInDB(ctx context.Context, id int) error
 	if deleted == 0 {
 		return ErrNotFound
 	}
-	return manager.Reload(ctx)
+	manager.mutex.Lock()
+	defer manager.mutex.Unlock()
+	manager.stopOne(id)
+	return nil
 }
 
-// write runs an INSERT/UPDATE of an automation and reloads the running automations
+// write runs an INSERT/UPDATE of an automation and restarts it
 func (manager *AutomationsManager) write(ctx context.Context, sql string, automation *models.Automation, extra ...any) (*models.Automation, error) {
 	graph, err := json.Marshal(automation.Graph)
 	if err != nil {
@@ -322,5 +347,9 @@ func (manager *AutomationsManager) write(ctx context.Context, sql string, automa
 	if len(rows) == 0 {
 		return nil, ErrNotFound
 	}
-	return &rows[0], manager.Reload(ctx)
+	manager.mutex.Lock()
+	defer manager.mutex.Unlock()
+	manager.stopOne(rows[0].ID)
+	manager.startOne(rows[0])
+	return &rows[0], nil
 }

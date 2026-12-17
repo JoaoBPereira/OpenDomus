@@ -108,7 +108,7 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    width: 26vw;
+    width: 24.4vw;
     min-height: 0;
     margin: 0;
     padding: 1.2vh 1.2vw 2.4vh;

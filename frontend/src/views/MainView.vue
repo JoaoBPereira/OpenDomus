@@ -3,13 +3,30 @@
 
   import { openChartKey, openChartTimeSeriesKey } from '../composables/useOpenChart';
   import PowerConsumptionStats from '../components/power/PowerConsumptionStats.vue';
-  import { TAG_CAR_CAPTUR_BATTERY, TAG_CAR_CAPTUR_LOCATION, TAG_CAR_CAPTUR_PLUG } from '../constants/tagIds';
+  import {
+    TAG_CAR_CAPTUR_BATTERY,
+    TAG_CAR_CAPTUR_LOCATION,
+    TAG_CAR_CAPTUR_PLUG,
+    TAG_FIRST_FLOOR_THERMOSTAT_HEATING,
+    TAG_FIRST_FLOOR_THERMOSTAT_CURRENT_TEMP,
+    TAG_FIRST_FLOOR_THERMOSTAT_TARGET,
+    TAG_FIRST_FLOOR_THERMOSTAT_ENABLED,
+    TAG_GROUND_FLOOR_THERMOSTAT_TARGET,
+    TAG_GROUND_FLOOR_THERMOSTAT_CURRENT_TEMP,
+    TAG_GROUND_FLOOR_THERMOSTAT_HEATING,
+    TAG_GROUND_FLOOR_THERMOSTAT_ENABLED,
+    TAG_GROUND_FLOOR_OFFICE_THERMOSTAT_TARGET,
+    TAG_GROUND_FLOOR_OFFICE_THERMOSTAT_CURRENT_TEMP,
+    TAG_GROUND_FLOOR_OFFICE_THERMOSTAT_HEATING,
+    TAG_GROUND_FLOOR_OFFICE_THERMOSTAT_ENABLED,
+  } from '../constants/tagIds';
 
   import Car from '../components/car/Car.vue';
   import Gate from '../components/gate/Gate.vue';
   import PcStats from '../components/pc/PcStats.vue';
   import PowerConsumption from '../components/power/PowerConsumption.vue';
   import Temperature from '../components/temperature/Temperature.vue';
+  import Thermostat from '../components/thermostat/Thermostat.vue';
   import TopBar from '../components/topbar/TopBar.vue';
   import Weather from '../components/weather/Weather.vue';
   import Modal from '../components/ui/Modal.vue';
@@ -230,6 +247,33 @@
     </div>
 
     <div class="outsideContainer">
+      <div class="outsideThermostatContainer">
+        <Thermostat
+          name="Office"
+          :target-tag-id="TAG_GROUND_FLOOR_OFFICE_THERMOSTAT_TARGET"
+          :current-temp-tag-id="TAG_GROUND_FLOOR_OFFICE_THERMOSTAT_CURRENT_TEMP"
+          :heating-tag-id="TAG_GROUND_FLOOR_OFFICE_THERMOSTAT_HEATING"
+          :enabled-tag-id="TAG_GROUND_FLOOR_OFFICE_THERMOSTAT_ENABLED"
+        />
+      </div>
+      <div class="outsideThermostatContainer">
+        <Thermostat
+          name="Ground Floor"
+          :target-tag-id="TAG_GROUND_FLOOR_THERMOSTAT_TARGET"
+          :current-temp-tag-id="TAG_GROUND_FLOOR_THERMOSTAT_CURRENT_TEMP"
+          :heating-tag-id="TAG_GROUND_FLOOR_THERMOSTAT_HEATING"
+          :enabled-tag-id="TAG_GROUND_FLOOR_THERMOSTAT_ENABLED"
+        />
+      </div>
+      <div class="outsideThermostatContainer">
+        <Thermostat
+          name="First Floor"
+          :target-tag-id="TAG_FIRST_FLOOR_THERMOSTAT_TARGET"
+          :current-temp-tag-id="TAG_FIRST_FLOOR_THERMOSTAT_CURRENT_TEMP"
+          :heating-tag-id="TAG_FIRST_FLOOR_THERMOSTAT_HEATING"
+          :enabled-tag-id="TAG_FIRST_FLOOR_THERMOSTAT_ENABLED"
+        />
+      </div>
       <div class="outsideGateContainer">
         <Gate />
       </div>
@@ -319,7 +363,7 @@
     margin-top: 0.5vh;
   }
 
-  // On mobile the gate and car share a row and the PC card gets its own row below.
+  // On mobile the gate and car share a row, and the PC card and the thermostat each get their own row below.
   .outsideContainer {
     display: flex;
     margin-top: 0.5vh;
@@ -331,16 +375,30 @@
       margin-top: 0.5vh;
     }
 
+    .outsideThermostatContainer {
+      flex: 1;
+      display: flex;
+      justify-content: center;
+      min-width: 0;
+
+      @include mobile {
+        order: 4;
+        flex: 0 0 100%;
+      }
+    }
+
     .outsideGateContainer {
       flex: 1;
       display: flex;
       justify-content: center;
+      min-width: 0;
     }
 
     .outsidePcContainer {
       flex: 1;
       display: flex;
       justify-content: center;
+      min-width: 0;
 
       @include mobile {
         order: 3;
@@ -352,6 +410,7 @@
       flex: 1;
       display: flex;
       justify-content: center;
+      min-width: 0;
     }
   }
 

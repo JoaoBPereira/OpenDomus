@@ -1,6 +1,9 @@
 package models
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Automation is a row of the automation table: a flow of trigger nodes, logic gates and actions,
 // stored as a graph so a node editor (n8n style) can draw and save it as is
@@ -18,7 +21,7 @@ type AutomationGraph struct {
 
 // Node types
 const (
-	NodeTimer         = "timer"           // trigger: fires on Cron
+	NodeTimer         = "timer"           // trigger: fires on Cron, or once on At
 	NodeSunrise       = "sunrise"         // trigger: fires every day at sunrise plus OffsetMinutes
 	NodeSunset        = "sunset"          // trigger: fires every day at sunset plus OffsetMinutes
 	NodeTagValueFloat = "tagValueFloat"   // trigger: true while the last value of TagID <Operator> Value
@@ -37,7 +40,8 @@ type AutomationNode struct {
 	ID   string `json:"id"`
 	Type string `json:"type"`
 
-	Cron string `json:"cron,omitempty"`
+	Cron string     `json:"cron,omitempty"`
+	At   *time.Time `json:"at,omitempty"` // instead of Cron: fires once, and the automation deletes itself after its last one
 
 	OffsetMinutes int `json:"offsetMinutes,omitempty"` // sunrise/sunset: minutes after (negative: before)
 

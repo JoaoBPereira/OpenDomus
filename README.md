@@ -56,10 +56,10 @@ Clicking a device shows its kWh and cost for today, yesterday, this and last wee
 
 - **Devices** – Shelly (1, EM, Plug S, Plus/Gen3 Plug S, Plug M Gen3), NOUS A1T,
   SNZB-02D (via MQTT), EcoForest heat pump, Rohan Air (Tuya), Renault cars (MyRenault),
-  Yeelight. Add your own by implementing one Go type in `backend/internal/devices/`.
+  Yeelight, Starlight ST1820 thermostat. Add your own by implementing one Go type in `backend/internal/devices/`.
 - **Tags** – every reading (temperature, power, boolean, GPS location) is a tag value
   with history. Phones and sensors can push values through a simple API-key URL.
-- **Automations** – a node graph: triggers (cron timer, sunrise/sunset, tag value
+- **Automations** – a node graph: triggers (cron or one-time timer, sunrise/sunset, tag value
   thresholds), gates (and, or, condition, delayed check) and actions (turn a device
   on/off, HTTP call, WhatsApp message).
 - **Dashboard** (`frontend/`) – temperatures per room on floor plans, power now and per

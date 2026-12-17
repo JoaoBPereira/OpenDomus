@@ -16,6 +16,9 @@ import (
 func (manager *AutomationsManager) nodeName(node models.AutomationNode) string {
 	switch node.Type {
 	case models.NodeTimer:
+		if node.At != nil {
+			return "timer " + node.At.Local().Format("2006-01-02 15:04:05")
+		}
 		return "timer " + node.Cron
 	case models.NodeSunrise, models.NodeSunset:
 		if node.OffsetMinutes == 0 {

@@ -58,6 +58,7 @@ export interface AutomationNode {
   id: string;
   type: AutomationNodeType;
   cron?: string;
+  at?: string; // timer: fires once on this date, instead of cron; the automation then deletes itself
   offsetMinutes?: number; // sunrise/sunset: minutes after (negative: before)
   tagId?: number;
   operator?: '>' | '<' | '=' | '>=' | '<=';

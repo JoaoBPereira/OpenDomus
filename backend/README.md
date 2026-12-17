@@ -5,11 +5,12 @@ and serves the REST API used by `../frontend` and `../backoffice`, plus an MCP s
 
 ## Features
 
-- Device polling for Shelly (1, EM, Plug S, Plus/Gen3 Plug S, Plug M Gen3), NOUS A1T, SNZB-02D
+- Device polling for Shelly (1, EM, Plug S, Plus/Gen3 Plug S, Plug M Gen3), NOUS A1T, SNZB-02D, Starlight ST1820 thermostat
   (MQTT), EcoForest, Rohan Air (Tuya), Renault (MyRenault) and Yeelight.
 - Tags with float, boolean and location values and full history (TimescaleDB).
 - Automations as a node graph: timer, sunrise/sunset and tag-value triggers; and/or/condition/
-  delayed-check gates; device, HTTP and WhatsApp actions.
+  delayed-check gates; device, HTTP and WhatsApp actions. Timers with a date (`at`) instead of a cron run once, and the
+  automation deletes itself after the last one.
 - JWT login, `admin` user created from `ADMIN_PASSWORD`, API-key endpoints for sensors and phones
   (`/saveTagValue`, `/location`).
 - Weather from IPMA, daily maintenance job, WhatsApp alerts via callmebot.
@@ -42,7 +43,7 @@ internal/
   parse/            loosely typed values (numbers as strings, dates) into Go values
   schedule/         cron jobs (robfig/cron, 5 or 6 fields)
   models/           plain data: Tag, TagValue*, DeviceFields, Automation, pagination
-  devices/          one type per device: Shelly*, NousA1T, EcoForest, RohanAir (Tuya), SNZB02D (MQTT), Renault, YeeDevice
+  devices/          one type per device: Shelly*, NousA1T, EcoForest, RohanAir (Tuya), SNZB02D (MQTT), ST1820, Renault, YeeDevice
   renault/          MyRenault API client
   managers/         TagsManager, DevicesManager, UsersManager, AutomationsManager, TasksManager, WeatherIPMAManager
   rest/             http.Server and the middlewares; rest/routes holds the handlers (Handlers struct) and the JWT Auth

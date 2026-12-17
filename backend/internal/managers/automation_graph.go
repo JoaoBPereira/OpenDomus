@@ -65,6 +65,11 @@ func validateGraph(graph models.AutomationGraph) error {
 	if triggers == 0 {
 		return fmt.Errorf("the automation needs at least one trigger")
 	}
+	if isOneTime(graph) {
+		if err := validateOneTime(graph); err != nil {
+			return err
+		}
+	}
 
 	inputs := inputsByNode(graph)
 	for _, edge := range graph.Edges {
@@ -117,6 +122,9 @@ func validateGraph(graph models.AutomationGraph) error {
 func validateNode(node models.AutomationNode) error {
 	switch node.Type {
 	case models.NodeTimer:
+		if node.At != nil {
+			return nil
+		}
 		return schedule.Validate(node.Cron)
 	case models.NodeSunrise, models.NodeSunset:
 		if node.OffsetMinutes < -720 || node.OffsetMinutes > 720 {

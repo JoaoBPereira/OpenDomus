@@ -107,6 +107,8 @@ func (manager *DevicesManager) newDevice(fields models.DeviceFields) (models.Dev
 			return build(devices.NewShellyPlusGen3PlugS(deps, fields))
 		case "Shelly Plug M Gen3":
 			return build(devices.NewShellyPlugMGen3(deps, fields))
+		case "Starlight ST1820":
+			return build(devices.NewST1820(deps, fields))
 		case "NOUS A1T":
 			return build(devices.NewNousA1T(deps, fields))
 		case "EcoForest":
