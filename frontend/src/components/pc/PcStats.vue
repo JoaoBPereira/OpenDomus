@@ -179,7 +179,7 @@
     display: flex;
     flex-direction: column;
     gap: 0.6vh;
-    width: 26vw;
+    width: 24.4vw;
     min-height: 0;
     padding: 0.6vh 1.2vw;
     border: 0.08vw solid #25252b;

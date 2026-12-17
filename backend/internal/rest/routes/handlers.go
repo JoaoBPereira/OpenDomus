@@ -39,6 +39,7 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 	h.registerTagValues(mux)
 	h.registerTags(mux)
 	h.registerDevices(mux)
+	h.registerST1820(mux)
 	h.registerAutomations(mux)
 	h.registerLogs(mux)
 	h.registerWeather(mux)

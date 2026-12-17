@@ -1,7 +1,7 @@
 <script setup lang="ts">
   import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue';
 
-  import { getLastTagValueBoolean, getLatestTagValueFloat } from '../../services/api';
+  import { getTagValueBooleanHistory, getLatestTagValueFloat } from '../../services/api';
   import { openChartKey } from '../../composables/useOpenChart';
 
   const props = defineProps<{
@@ -26,7 +26,7 @@
       battery.value = Number(json.value);
     });
 
-    getLastTagValueBoolean(props.plugTagId, 1).then((json) => {
+    getTagValueBooleanHistory(props.plugTagId, 1).then((json) => {
       pluggedIn.value = Boolean(json[0]?.value);
     });
   };
@@ -108,7 +108,7 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    width: 26vw;
+    width: 24.4vw;
     min-height: 0;
     margin: 0;
     padding: 1.2vh 1.2vw 2.4vh;

@@ -6,6 +6,11 @@ All notable changes to the frontend dashboard are listed here.
 
 ### Added
 
+- **Thermostat card** (`components/thermostat/Thermostat.vue`) for the Starlight ST1820, placed after the gate. The four cards of that row are now 24.4vw wide:
+  - Current temperature and its difference from the target, and a flame that is lit while the heating relay is on.
+  - Target with − / + in 0.5° steps, and a bar from 10° to 25°. Drag the bar to change the target; it is sent after the release.
+  - 24-hour schedule of today, read from the automations: a timer connected to an HTTP request that calls `Number.Set` (id 202) on the thermostat. Tap an hour to change it once: to 23° (high), or to 13° (low) when it is already at 23° or more. Tap it again to cancel. The change is an automation that deletes itself.
+  - The whole card is grayed out, and its buttons blocked, while the thermostat is disabled.
 - **PC card** (`components/pc/PcStats.vue`), placed after the gate. One panel per chip, CPU and GPU:
   - Circular temperature gauge (20–100 °C) with the reading in the middle.
   - Load as a large % above a 20-segment bar that lights left to right (teal → amber → orange-red); the last lit segment glows.

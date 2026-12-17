@@ -3,18 +3,36 @@
 
   import { openChartKey, openChartTimeSeriesKey } from '../composables/useOpenChart';
   import PowerConsumptionStats from '../components/power/PowerConsumptionStats.vue';
-  import { TAG_CAR_CAPTUR_BATTERY, TAG_CAR_CAPTUR_LOCATION, TAG_CAR_CAPTUR_PLUG } from '../constants/tagIds';
+  import {
+    TAG_CAR_CAPTUR_BATTERY,
+    TAG_CAR_CAPTUR_LOCATION,
+    TAG_CAR_CAPTUR_PLUG,
+    TAG_FIRST_FLOOR_THERMOSTAT_HEATING,
+    TAG_FIRST_FLOOR_THERMOSTAT_CURRENT_TEMP,
+    TAG_FIRST_FLOOR_THERMOSTAT_TARGET,
+    TAG_FIRST_FLOOR_THERMOSTAT_ENABLED,
+    TAG_GROUND_FLOOR_THERMOSTAT_TARGET,
+    TAG_GROUND_FLOOR_THERMOSTAT_CURRENT_TEMP,
+    TAG_GROUND_FLOOR_THERMOSTAT_HEATING,
+    TAG_GROUND_FLOOR_THERMOSTAT_ENABLED,
+    TAG_GROUND_FLOOR_OFFICE_THERMOSTAT_TARGET,
+    TAG_GROUND_FLOOR_OFFICE_THERMOSTAT_CURRENT_TEMP,
+    TAG_GROUND_FLOOR_OFFICE_THERMOSTAT_HEATING,
+    TAG_GROUND_FLOOR_OFFICE_THERMOSTAT_ENABLED,
+  } from '../constants/tagIds';
 
   import Car from '../components/car/Car.vue';
   import Gate from '../components/gate/Gate.vue';
   import PcStats from '../components/pc/PcStats.vue';
   import PowerConsumption from '../components/power/PowerConsumption.vue';
   import Temperature from '../components/temperature/Temperature.vue';
+  import Thermostat from '../components/thermostat/Thermostat.vue';
   import TopBar from '../components/topbar/TopBar.vue';
   import Weather from '../components/weather/Weather.vue';
   import Modal from '../components/ui/Modal.vue';
   import LocationMap from '../components/car/LocationMap.vue';
   import { getTagValueFloat, getTagValueFloatTimeSeries } from '../services/api';
+  import { formatDateTime } from '../utils';
 
   interface ChartPoint {
     value: number;
@@ -42,6 +60,7 @@
 
   // The day picked in the accordion (yyyy-mm-dd); empty shows the last 24 hours.
   const selectedDay = ref('');
+  const dayInput = ref<HTMLInputElement>();
   // Today as yyyy-mm-dd in local time (the Swedish locale formats dates that way).
   const today = () => new Date().toLocaleDateString('sv-SE');
   const chartTagId = ref('');
@@ -59,7 +78,6 @@
     lineData.value = (Array.isArray(json) ? json : []).map((element) => ({ value: element.value, date: new Date(element.time) }));
   }
 
-
   const lineOption = computed(() => ({
     backgroundColor: 'transparent',
     grid: { left: 60, right: 20, top: 20, bottom: 30 },
@@ -70,6 +88,8 @@
     xAxis: {
       type: 'time',
       axisLabel,
+      // Also the tooltip header of the axis trigger.
+      axisPointer: { label: { formatter: ({ value }: { value: number }) => formatDateTime(new Date(value)) } },
       axisLine: { lineStyle: { color: '#888888' } },
       axisTick: { show: false },
     },
@@ -104,6 +124,8 @@
     xAxis: {
       type: 'time',
       axisLabel,
+      // Also the tooltip header of the axis trigger.
+      axisPointer: { label: { formatter: ({ value }: { value: number }) => formatDateTime(new Date(value)) } },
       axisLine: { lineStyle: { color: '#888888' } },
       axisTick: { show: false },
     },
@@ -142,7 +164,7 @@
   async function openChart(tagId: string, title: string, lowerLimit = 10, upperLimit = 30, withLocationTagId?: number) {
     locationTagId.value = withLocationTagId;
     expanded.value = 'chart';
-    selectedDay.value = today();
+    selectedDay.value = '';
     chartTagId.value = tagId;
 
     chartLowerLimit.value = lowerLimit;
@@ -153,7 +175,7 @@
 
     dialogTitle.value = title;
     if (tempValues.length > 0) {
-      dialogTitle.value = `${title} - Last Update: ${tempValues[tempValues.length - 1].date.toLocaleString('pt-PT', { timeZone: 'Europe/Lisbon' })}`;
+      dialogTitle.value = `${title} - Last Update: ${formatDateTime(tempValues[tempValues.length - 1].date)}`;
     }
 
     chartType.value = 0;
@@ -194,7 +216,7 @@
 
     dialogTitle.value = title;
     if (tempValuesAvg.length > 0) {
-      dialogTitle.value = `${title} - Last Update: ${tempValuesAvg[tempValuesAvg.length - 1].date.toLocaleString('pt-PT', { timeZone: 'Europe/Lisbon' })}`;
+      dialogTitle.value = `${title} - Last Update: ${formatDateTime(tempValuesAvg[tempValuesAvg.length - 1].date)}`;
     }
 
     chartType.value = 1;
@@ -225,6 +247,33 @@
     </div>
 
     <div class="outsideContainer">
+      <div class="outsideThermostatContainer">
+        <Thermostat
+          name="Office"
+          :target-tag-id="TAG_GROUND_FLOOR_OFFICE_THERMOSTAT_TARGET"
+          :current-temp-tag-id="TAG_GROUND_FLOOR_OFFICE_THERMOSTAT_CURRENT_TEMP"
+          :heating-tag-id="TAG_GROUND_FLOOR_OFFICE_THERMOSTAT_HEATING"
+          :enabled-tag-id="TAG_GROUND_FLOOR_OFFICE_THERMOSTAT_ENABLED"
+        />
+      </div>
+      <div class="outsideThermostatContainer">
+        <Thermostat
+          name="Ground Floor"
+          :target-tag-id="TAG_GROUND_FLOOR_THERMOSTAT_TARGET"
+          :current-temp-tag-id="TAG_GROUND_FLOOR_THERMOSTAT_CURRENT_TEMP"
+          :heating-tag-id="TAG_GROUND_FLOOR_THERMOSTAT_HEATING"
+          :enabled-tag-id="TAG_GROUND_FLOOR_THERMOSTAT_ENABLED"
+        />
+      </div>
+      <div class="outsideThermostatContainer">
+        <Thermostat
+          name="First Floor"
+          :target-tag-id="TAG_FIRST_FLOOR_THERMOSTAT_TARGET"
+          :current-temp-tag-id="TAG_FIRST_FLOOR_THERMOSTAT_CURRENT_TEMP"
+          :heating-tag-id="TAG_FIRST_FLOOR_THERMOSTAT_HEATING"
+          :enabled-tag-id="TAG_FIRST_FLOOR_THERMOSTAT_ENABLED"
+        />
+      </div>
       <div class="outsideGateContainer">
         <Gate />
       </div>
@@ -242,11 +291,14 @@
 
     <Modal :open="showDialog" :title="dialogTitle" @close="closeDialog">
       <div v-if="chartType === 0 && locationTagId !== undefined" class="accordion">
-        <label class="dayPicker">
+        <div class="dayPicker">
           Day
-          <input v-model="selectedDay" type="date" @change="loadLine" />
-          <span v-if="!selectedDay">(last 24h)</span>
-        </label>
+          <!-- The native input can't show dd-mm-yyyy, so this button shows it and opens the input's calendar (which also has Clear). -->
+          <button type="button" @click="dayInput?.showPicker()">
+            {{ selectedDay ? selectedDay.split('-').reverse().join('-') : '(last 24h)' }}
+          </button>
+          <input ref="dayInput" v-model="selectedDay" type="date" tabindex="-1" aria-hidden="true" @change="loadLine" />
+        </div>
         <button type="button" :aria-expanded="expanded === 'chart'" @click="expanded = 'chart'">Battery</button>
         <VChart v-if="expanded === 'chart'" class="accordionPanel" :option="lineOption" autoresize />
         <button type="button" :aria-expanded="expanded === 'map'" @click="expanded = 'map'">Location</button>
@@ -263,7 +315,7 @@
         />
       </div>
       <div v-else style="width: 100%; height: 100%">
-        <VChart v-if="chartType === 0":option="lineOption" autoresize style="width: 100%; height: 100%" />
+        <VChart v-if="chartType === 0" :option="lineOption" autoresize style="width: 100%; height: 100%" />
         <VChart v-else :option="scatterOption" autoresize style="width: 100%; height: 100%" />
       </div>
     </Modal>
@@ -311,7 +363,7 @@
     margin-top: 0.5vh;
   }
 
-  // On mobile the gate and car share a row and the PC card gets its own row below.
+  // On mobile the gate and car share a row, and the PC card and the thermostat each get their own row below.
   .outsideContainer {
     display: flex;
     margin-top: 0.5vh;
@@ -323,16 +375,30 @@
       margin-top: 0.5vh;
     }
 
+    .outsideThermostatContainer {
+      flex: 1;
+      display: flex;
+      justify-content: center;
+      min-width: 0;
+
+      @include mobile {
+        order: 4;
+        flex: 0 0 100%;
+      }
+    }
+
     .outsideGateContainer {
       flex: 1;
       display: flex;
       justify-content: center;
+      min-width: 0;
     }
 
     .outsidePcContainer {
       flex: 1;
       display: flex;
       justify-content: center;
+      min-width: 0;
 
       @include mobile {
         order: 3;
@@ -344,6 +410,7 @@
       flex: 1;
       display: flex;
       justify-content: center;
+      min-width: 0;
     }
   }
 
@@ -359,14 +426,28 @@
       display: flex;
       align-items: center;
       gap: 8px;
+      position: relative;
 
-      input {
+      button {
         padding: 4px 8px;
         border: 1px solid #444444;
         border-radius: 4px;
         background: #1a1a1a;
         color: #ffffff;
         font: inherit;
+        cursor: pointer;
+      }
+
+      // Kept rendered (not display: none) so the calendar opens anchored here.
+      input {
+        position: absolute;
+        left: 0;
+        bottom: 0;
+        width: 0;
+        height: 0;
+        padding: 0;
+        border: 0;
+        opacity: 0;
         color-scheme: dark;
       }
     }

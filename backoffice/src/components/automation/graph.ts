@@ -146,7 +146,7 @@ export function formatSeconds(seconds = 0) {
 export function summary(node: AutomationNode, names: Names = {}) {
   switch (node.type) {
     case 'timer':
-      return formatCron(node.cron);
+      return node.at ? `Once, ${new Date(node.at).toLocaleString()}` : formatCron(node.cron);
     case 'sunrise':
     case 'sunset':
       return formatOffset(node.type, node.offsetMinutes);

@@ -234,7 +234,12 @@ onMounted(() => {
         </q-card-section>
 
         <q-card-section class="q-pt-none q-gutter-md">
-          <template v-if="selected.type === 'timer'">
+          <div v-if="selected.type === 'timer' && selected.at" class="text-caption text-grey-7">
+            Runs once, {{ new Date(selected.at).toLocaleString() }}. The automation deletes itself after
+            its last timer.
+          </div>
+
+          <template v-else-if="selected.type === 'timer'">
             <q-input
               v-model="selected.cron"
               label="Cron"
