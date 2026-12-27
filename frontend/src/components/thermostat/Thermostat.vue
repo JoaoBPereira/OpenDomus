@@ -40,6 +40,7 @@
   const REFRESH_AFTER_SAVE = 6000;
   const LOCK_AFTER = 30000;
   let lockTimer: number | undefined;
+  let intervalId: number | undefined;
   let targetTimer: number | undefined;
   let refreshTimer: number | undefined;
   let queue = Promise.resolve();
@@ -80,8 +81,7 @@
 
   const hours = computed(() => schedule.value.slice(0, 24).map((temperature, hour) => overrides.value[hour] ?? temperature));
   const canToggle = (hour: number) => !blocked.value && hourNow.value !== undefined && hour >= hourNow.value && schedule.value[hour] !== null;
-  const hourLabel = (hour: number, temperature: number | null) =>
-    `${pad(hour)}:00 -> ${pad(hour + 1)}:00\n${temperature === null ? 'not set' : `${temperature}°`}${hour in overrides.value ? ', changed by hand' : ''}`;
+  const hourLabel = (hour: number, temperature: number | null) => `${pad(hour)}:00 -> ${pad(hour + 1)}:00\n${temperature === null ? 'not set' : `${temperature}°`}${hour in overrides.value ? ', changed by hand' : ''}`;
   const pad = (hour: number) => hour.toString().padStart(2, '0');
 
   // ── Loading and saving ──────────────────────────────────────────────────
@@ -159,7 +159,7 @@
 
   function editTarget(temperature: number) {
     unlock();
-    changedAt = Date.now();
+    edits++;
     saveFailed.value = false;
     target.value = Math.min(Math.max(temperature, min), max);
     clearTimeout(targetTimer);
@@ -257,15 +257,7 @@
         <span v-if="difference" class="difference" :class="{ below: difference.below, above: difference.above }">{{ difference.text }}</span>
       </div>
 
-      <button
-        type="button"
-        class="lock"
-        :class="{ unlocked: !locked }"
-        :disabled="disabled"
-        :title="locked ? 'Unlock' : 'Lock'"
-        :aria-label="locked ? 'Unlock the controls' : 'Lock the controls'"
-        @click="locked ? unlock() : lock()"
-      >
+      <button type="button" class="lock" :class="{ unlocked: !locked }" :disabled="disabled" :title="locked ? 'Unlock' : 'Lock'" :aria-label="locked ? 'Unlock the controls' : 'Lock the controls'" @click="locked ? unlock() : lock()">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <rect x="5" y="11" width="14" height="10" rx="2" />
           <path :d="locked ? 'M8 11V7a4 4 0 0 1 8 0v4' : 'M8 11V7a4 4 0 0 1 7.8-1.2'" />
