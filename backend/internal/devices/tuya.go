@@ -2,6 +2,7 @@ package devices
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/md5"
 	"encoding/binary"
@@ -35,7 +36,7 @@ const tuyaUDPPort = "6666"          // plain broadcasts (protocol 3.1)
 const tuyaUDPEncryptedPort = "6667" // encrypted broadcasts (protocol 3.3)
 const tuyaCommandDpQuery = 0x0a
 const tuyaFindTimeout = 10 * time.Second
-const tuyaRequestTimeout = 10 * time.Second
+const tuyaRequestTimeout = 5 * time.Second // with tuyaFindTimeout it leaves time in runTimeout to save the value
 
 var tuyaPrefix = []byte{0x00, 0x00, 0x55, 0xaa}
 var tuyaSuffix = []byte{0x00, 0x00, 0xaa, 0x55}
@@ -46,47 +47,63 @@ func NewTuya(id string, key string) *Tuya {
 	return &Tuya{ID: id, Key: key}
 }
 
+// tuyaBroadcast is what a listener ended with: the IP of the device, or why it could not listen
+type tuyaBroadcast struct {
+	ip  string
+	err error
+}
+
 // Find discovers the IP of the device from its UDP broadcasts. Skipped when IP is already known.
-func (device *Tuya) Find() error {
+func (device *Tuya) Find(ctx context.Context) error {
 	if device.IP != "" {
 		return nil
 	}
 
-	found := make(chan string, 2)
-	stop := make(chan struct{})
-	defer close(stop)
-	go device.listenForBroadcasts(tuyaUDPPort, false, found, stop)
-	go device.listenForBroadcasts(tuyaUDPEncryptedPort, true, found, stop)
+	ctx, cancel := context.WithTimeout(ctx, tuyaFindTimeout)
+	defer cancel()
+	results := make(chan tuyaBroadcast, 2)
+	go device.listenForBroadcasts(ctx, tuyaUDPPort, false, results)
+	go device.listenForBroadcasts(ctx, tuyaUDPEncryptedPort, true, results)
 
-	select {
-	case ip := <-found:
-		device.IP = ip
-		return nil
-	case <-time.After(tuyaFindTimeout):
-		return errors.New("find() timed out. Is the device powered on and on the same network?")
+	var failed error
+	for range 2 {
+		select {
+		case result := <-results:
+			if result.err == nil {
+				device.IP = result.ip
+				return nil
+			}
+			failed = errors.Join(failed, result.err)
+		case <-ctx.Done():
+			return errors.Join(errors.New("no broadcast from the device, is it powered on and on the same network?"), failed)
+		}
 	}
+	return failed
 }
 
-func (device *Tuya) listenForBroadcasts(port string, encrypted bool, found chan<- string, stop <-chan struct{}) {
+func (device *Tuya) listenForBroadcasts(ctx context.Context, port string, encrypted bool, results chan<- tuyaBroadcast) {
 	address, err := net.ResolveUDPAddr("udp4", ":"+port)
 	if err != nil {
+		results <- tuyaBroadcast{err: err}
 		return
 	}
 	socket, err := net.ListenUDP("udp4", address)
 	if err != nil {
+		results <- tuyaBroadcast{err: err}
 		return
 	}
 	defer socket.Close()
-	go func() {
-		<-stop
-		socket.Close()
-	}()
+	stop := context.AfterFunc(ctx, func() { socket.Close() })
+	defer stop()
 
 	buffer := make([]byte, 2048)
 	for {
-		socket.SetReadDeadline(time.Now().Add(tuyaFindTimeout))
 		length, _, err := socket.ReadFromUDP(buffer)
+		if ctx.Err() != nil {
+			return
+		}
 		if err != nil {
+			results <- tuyaBroadcast{err: err}
 			return
 		}
 		payload, err := tuyaDecodeFrame(buffer[:length])
@@ -107,18 +124,19 @@ func (device *Tuya) listenForBroadcasts(port string, encrypted bool, found chan<
 			continue
 		}
 		if broadcast.GwID == device.ID && broadcast.IP != "" {
-			found <- broadcast.IP
+			results <- tuyaBroadcast{ip: broadcast.IP}
 			return
 		}
 	}
 }
 
 // Connect opens the connection to the device
-func (device *Tuya) Connect() error {
+func (device *Tuya) Connect(ctx context.Context) error {
 	if device.IP == "" {
 		return errors.New("device IP is unknown, call Find() first")
 	}
-	connection, err := net.DialTimeout("tcp", net.JoinHostPort(device.IP, tuyaTCPPort), tuyaRequestTimeout)
+	dialer := net.Dialer{Timeout: tuyaRequestTimeout}
+	connection, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(device.IP, tuyaTCPPort))
 	if err != nil {
 		return err
 	}
@@ -135,7 +153,7 @@ func (device *Tuya) Disconnect() {
 }
 
 // Get asks the device for all its data points (DP_QUERY) and returns the one with the given number
-func (device *Tuya) Get(dps int) (any, error) {
+func (device *Tuya) Get(ctx context.Context, dps int) (any, error) {
 	if device.connection == nil {
 		return nil, errors.New("not connected")
 	}
@@ -153,7 +171,11 @@ func (device *Tuya) Get(dps int) (any, error) {
 		return nil, err
 	}
 
-	device.connection.SetDeadline(time.Now().Add(tuyaRequestTimeout))
+	ctx, cancel := context.WithTimeout(ctx, tuyaRequestTimeout)
+	defer cancel()
+	connection := device.connection
+	stop := context.AfterFunc(ctx, func() { connection.SetDeadline(time.Now()) }) // ends the reads and writes below
+	defer stop()
 	if _, err := device.connection.Write(device.encodeFrame(tuyaCommandDpQuery, encrypted)); err != nil {
 		return nil, err
 	}

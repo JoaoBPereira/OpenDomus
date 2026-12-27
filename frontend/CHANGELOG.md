@@ -68,6 +68,14 @@ All notable changes to the frontend dashboard are listed here.
 ### Fixed
 
 - Energy cards refresh today, this week and this month every 5 minutes, and the finished periods when the day changes, instead of only when the page loads. They show a dash until their values load.
+- One request every 10 seconds brings the latest value of every tag for all the cards, instead of one request per value. Phones no longer load the weather and energy cards they do not show.
+- Undoing the thermostat's change of the current hour sets the target back before removing its automation, so a failure no longer leaves the changed target with nothing to end it.
+- Requests end after 35 seconds, so one that hangs no longer stops a card from updating.
+- Charts open at once with "Loading...", and a slow answer no longer replaces the chart, history or minute opened after it. The device chart's title shows its newest reading instead of its oldest.
+- The gate, boiler and car turn grey and say Offline when the server does not answer. A failed weather refresh keeps the last forecast, and one failed energy period no longer stops the others.
+- The login page loads without the dashboard and its charts, about 44 kB instead of 220 kB. It tells a wrong password from too many attempts, a server error and a server that cannot be reached. User names with special characters no longer return to the login page.
+- Times and days are those of Lisbon in every card, wherever the browser is. The hours of the weather forecast, which are UTC, are no longer one hour behind in summer.
+- The digital font comes with the app instead of from fonts.cdnfonts.com, so it also works without internet.
 - An empty history no longer breaks the boiler history and the device chart; charts and histories say when they fail to load.
 - One device, boiler tag or energy tag that fails no longer stops the others from updating.
 - Costs show 0 instead of `NaN` when `config.json` has no `priceKwh`.

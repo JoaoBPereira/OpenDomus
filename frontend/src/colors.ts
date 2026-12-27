@@ -1,3 +1,10 @@
+/** Power and energy use: teal, amber, orange-red */
+export const LOAD_COLORS = [
+  [79, 195, 161],
+  [224, 163, 58],
+  [240, 100, 60],
+];
+
 export function mix(from: number[], to: number[], amount: number) {
   return from.map((channel, index) => Math.round(channel + (to[index] - channel) * amount));
 }

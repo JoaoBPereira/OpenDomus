@@ -34,8 +34,6 @@
   </button>
 </template>
 <style lang="scss" scoped>
-  $card-bg: #101013;
-  $text: #f4f4f8;
   $muted: #a8b2c6;
   $warm: #e2ac69;
   $cool: #a0b8ec;

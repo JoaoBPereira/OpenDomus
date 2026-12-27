@@ -1,62 +1,47 @@
 <script setup lang="ts">
-  import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+  import { computed, nextTick, ref, watch } from 'vue';
 
-  import { getLatestTagValueFloat } from '../../services/api';
   import StateHistory from '../ui/StateHistory.vue';
-  import { formatDateTime } from '../../utils';
+  import { latestFloat, liveTags } from '../../composables/liveData';
+  import { EMPTY, formatDateTime } from '../../utils';
   import { TAG_GATE } from '../../constants/tagIds';
 
-  const gateOpen = ref<{ value: number; timestamp: string }>();
+  const gate = computed(() => latestFloat(TAG_GATE));
+  const offline = liveTags.failed;
   // Transitions are enabled only after the first reading, so the page doesn't load with the gate swinging.
   const animated = ref(false);
   const historyOpen = ref(false);
 
-  let intervalId: number | undefined;
-
-  const isOpen = computed(() => gateOpen.value !== undefined && gateOpen.value.value !== 0);
+  const isOpen = computed(() => gate.value !== undefined && gate.value.value !== 0);
   const statusText = computed(() => {
-    if (!gateOpen.value) return '\u2014';
+    if (offline.value) return 'Offline';
+    if (!gate.value) return EMPTY;
     return isOpen.value ? 'Open' : 'Closed';
   });
   const lastChange = computed(() => {
-    if (!gateOpen.value) return 'Gate';
-    return `Gate ${statusText.value.toLowerCase()} since ${formatDateTime(new Date(gateOpen.value.timestamp))}`;
+    if (!gate.value) return offline.value ? 'Gate offline' : 'Gate';
+    return `Gate ${offline.value ? 'offline, last seen ' : ''}${isOpen.value ? 'open' : 'closed'} since ${formatDateTime(new Date(gate.value.time))}`;
   });
 
-  const fetchData = async () => {
-    try {
-      const json = await getLatestTagValueFloat(TAG_GATE);
-      if (!json) return;
-      gateOpen.value = { value: json.value, timestamp: json.timestamp ?? json.time };
-    } catch (error) {
-      console.error('Error loading the gate state:', error);
-      return;
-    }
-    if (!animated.value) {
+  const stopWaiting = watch(
+    gate,
+    async (value) => {
+      if (!value) return;
       await nextTick();
       requestAnimationFrame(() => {
         animated.value = true;
+        stopWaiting();
       });
-    }
-  };
+    },
+    { immediate: true },
+  );
 
   const describeState = (value: number) => ({ title: `Door \u2192 ${value === 0 ? 'Closed' : 'Open'}`, subtitle: 'Gate Sensor' });
-
-  onMounted(() => {
-    void fetchData();
-    intervalId = window.setInterval(fetchData, 10000);
-  });
-
-  onBeforeUnmount(() => {
-    if (intervalId) {
-      clearInterval(intervalId);
-    }
-  });
 </script>
 
 <template>
   <div class="gateMain">
-    <button type="button" class="gateCard" :class="{ open: isOpen, animated }" :title="lastChange" :aria-label="`${lastChange}. Show gate history`" @click="historyOpen = true">
+    <button type="button" class="gateCard" :class="{ open: isOpen, animated, staleCard: offline }" :title="lastChange" :aria-label="`${lastChange}. Show gate history`" @click="historyOpen = true">
       <h2>Gate</h2>
 
       <span class="display">
@@ -135,8 +120,6 @@
   }
 
   // ── Gate card ─────────────────────────────────────────────────────────
-  $card-bg: #101013;
-  $text: #f4f4f8;
   $closed: #6b9bff;
   $closed-lamp: #b3c0ff;
   $open: #f0a04b;

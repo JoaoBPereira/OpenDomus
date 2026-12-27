@@ -3,8 +3,6 @@ package devices
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
-	"time"
 
 	"od/internal/models"
 )
@@ -13,9 +11,9 @@ import (
 type shellyGen3Status map[string]json.RawMessage
 
 type shellyGen3Switch struct {
-	APower  float64 `json:"apower"`
+	APower  *float64 `json:"apower"`
 	AEnergy struct {
-		Total float64 `json:"total"`
+		Total *float64 `json:"total"`
 	} `json:"aenergy"`
 }
 
@@ -35,37 +33,9 @@ func NewShellyPlusGen3PlugS(deps Deps, fields models.DeviceFields) (*ShellyPlusG
 }
 
 func (device *ShellyPlusGen3PlugS) poll(ctx context.Context) {
-	body, _, err := device.deps.HTTP.Get(ctx, "http://"+device.URL+"/rpc/Shelly.GetStatus")
-	if err != nil {
-		slog.Error("shelly gen3 plug: status request failed", "device", device.Name, "host", device.URL, "err", err)
-		return
-	}
-	slog.Debug("shelly gen3 plug: status", "device", device.Name, "host", device.URL, "body", string(body))
-
 	var status shellyGen3Status
-	if err := json.Unmarshal(body, &status); err != nil {
-		slog.Error("shelly gen3 plug: invalid status answer", "device", device.Name, "host", device.URL, "err", err)
-		return
-	}
-
-	now := time.Now()
-	for _, tag := range device.tags {
-		if tag.Type != "currentPower" && tag.Type != "totalPower" {
-			continue
-		}
-		config, err := parseShellyTagConfig(tag)
-		if err != nil {
-			slog.Error("shelly gen3 plug: invalid tag config", "tag", tag.ID, "err", err)
-			continue
-		}
-		if config.Emeter == nil {
-			continue
-		}
-		value, found := switchValue(status, config.Emeter)
-		if !found || (value == 0 && config.Emeter.Type == "total") {
-			continue // a total of 0 is a Shelly glitch, not a reset
-		}
-		device.record(ctx, tag, value, now)
+	if device.readJSON(ctx, device.Fields(), "/rpc/Shelly.GetStatus", &status) {
+		device.recordMeters(ctx, func(config *shellyEmeterConfig) (float64, bool) { return switchValue(status, config) })
 	}
 }
 
@@ -79,11 +49,5 @@ func switchValue(status shellyGen3Status, config *shellyEmeterConfig) (float64, 
 	if err := json.Unmarshal(raw, &switchStatus); err != nil {
 		return 0, false
 	}
-	switch config.Type {
-	case "power":
-		return switchStatus.APower, true
-	case "total":
-		return switchStatus.AEnergy.Total, true
-	}
-	return 0, false
+	return powerOrTotal(config, switchStatus.APower, switchStatus.AEnergy.Total)
 }

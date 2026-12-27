@@ -1,9 +1,11 @@
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+  import { computed, ref, type Ref } from 'vue';
 
   import Modal from '../../components/ui/Modal.vue';
-  import { ramp, rgb } from '../../colors';
-  import { ENERGY_REFRESH, getKwh, startOfDay, startOfMonth } from './powerEnergy';
+  import { LOAD_COLORS, ramp, rgb } from '../../colors';
+  import { usePolling } from '../../composables/usePolling';
+  import { addDays, dayKey, EMPTY, startOfDay } from '../../utils';
+  import { ENERGY_REFRESH, firstOfMonth, getKwh } from './powerEnergy';
 
   const props = defineProps<{
     name: string;
@@ -14,12 +16,8 @@
     homeMonthKwh?: number;
   }>();
 
-  const EMPTY = '\u2014';
   const baseUrl = import.meta.env.BASE_URL;
 
-  const TEAL = [79, 195, 161];
-  const AMBER = [224, 163, 58];
-  const RED = [240, 100, 60];
   // Share of the home's month: teal until 10%, amber at 25%, orange-red from 40%.
   const SHARE_STOPS = [10, 25, 40];
 
@@ -31,43 +29,42 @@
   const lastMonthKWH = ref<number>();
   const showDialog = ref(false);
 
-  let intervalId: number | undefined;
+  const periods = [thisDayKWH, thisWeekKWH, thisMonthKWH, lastDayKWH, lastWeekKWH, lastMonthKWH];
+  let shownDay = '';
   // The day the finished periods were loaded on; they only change when the day does.
-  let finishedLoadedOn: number | undefined;
+  let finishedLoadedOn = '';
 
-  const fetchData = async () => {
-    const today = startOfDay();
-
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
-
-    const monday = new Date(today);
-    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-
-    const lastMonday = new Date(monday);
-    lastMonday.setDate(lastMonday.getDate() - 7);
-
-    const thisMonth = startOfMonth();
-    const lastMonth = new Date(thisMonth);
-    lastMonth.setMonth(lastMonth.getMonth() - 1);
-
+  // Each period fails on its own and keeps its last value.
+  const load = async (period: Ref<number | undefined>, from: string, to?: string) => {
     try {
-      thisDayKWH.value = await getKwh(props.tagId, props.scale, today);
-      thisWeekKWH.value = await getKwh(props.tagId, props.scale, monday);
-      thisMonthKWH.value = await getKwh(props.tagId, props.scale, thisMonth);
-
-      if (finishedLoadedOn === today.getTime()) return;
-      lastDayKWH.value = await getKwh(props.tagId, props.scale, yesterday, today);
-      lastWeekKWH.value = await getKwh(props.tagId, props.scale, lastMonday, monday);
-      lastMonthKWH.value = await getKwh(props.tagId, props.scale, lastMonth, thisMonth);
-      finishedLoadedOn = today.getTime();
+      period.value = await getKwh(props.tagId, props.scale, startOfDay(from), to ? startOfDay(to) : undefined);
+      return true;
     } catch (error) {
       console.error(`Error loading the energy of ${props.name}:`, error);
+      return false;
     }
   };
 
+  usePolling(async () => {
+    const today = dayKey(new Date());
+    const monday = addDays(today, -((new Date(today).getUTCDay() + 6) % 7));
+    const thisMonth = firstOfMonth(today);
+
+    // Yesterday's values must not pass for today's.
+    if (shownDay !== today) periods.forEach((period) => (period.value = undefined));
+    shownDay = today;
+
+    await load(thisDayKWH, today);
+    await load(thisWeekKWH, monday);
+    await load(thisMonthKWH, thisMonth);
+
+    if (finishedLoadedOn === today) return;
+    const loaded = [await load(lastDayKWH, addDays(today, -1), today), await load(lastWeekKWH, addDays(monday, -7), monday), await load(lastMonthKWH, firstOfMonth(addDays(thisMonth, -1)), thisMonth)];
+    if (loaded.every(Boolean)) finishedLoadedOn = today;
+  }, ENERGY_REFRESH);
+
   // ── Share of the home ─────────────────────────────────────────────────
-  const shareColor = (share: number) => rgb(ramp(share, SHARE_STOPS, [TEAL, AMBER, RED]));
+  const shareColor = (share: number) => rgb(ramp(share, SHARE_STOPS, LOAD_COLORS));
 
   const share = computed(() => {
     if (!props.homeMonthKwh || thisMonthKWH.value === undefined) return undefined;
@@ -86,13 +83,6 @@
   function closeDialog() {
     showDialog.value = false;
   }
-
-  onMounted(() => {
-    void fetchData();
-    intervalId = window.setInterval(fetchData, ENERGY_REFRESH);
-  });
-
-  onBeforeUnmount(() => clearInterval(intervalId));
 </script>
 
 <template>
@@ -185,10 +175,6 @@
 </template>
 
 <style lang="scss" scoped>
-  $card-bg: #101013;
-  $track: #1f2027;
-  $text: #f4f4f8;
-  $muted: #8c93a6;
   $cost: #e3b341;
 
   .powerConsumptionDailyMain {

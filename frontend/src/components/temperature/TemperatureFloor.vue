@@ -1,8 +1,8 @@
 <script setup lang="ts">
   import { computed, inject } from 'vue';
   import { openChartKey } from '../../composables/useOpenChart';
-  import { formatDateTime } from '../../utils';
-  import { formatDelta, temperatureTone, type Room, type TemperatureReading, type TemperatureReadings } from './temperatureData';
+  import { EMPTY } from '../../utils';
+  import { describeTemperature, formatDelta, temperatureStatus, temperatureTone, temperatureTrend, type Room, type TemperatureReadings } from './temperatureData';
 
   const props = defineProps<{
     floor: number;
@@ -12,7 +12,6 @@
 
   const openChart = inject(openChartKey)!;
 
-  const EMPTY = '\u2014';
   const MIN_TEMP = 16;
   const MAX_TEMP = 26;
 
@@ -20,48 +19,19 @@
 
   function buildRoomView(room: Room) {
     const reading = room.tagId ? props.readings[room.tagId] : undefined;
-    const status = statusText(room, reading);
-    const delta = reading?.delta;
+    const status = room.tagId ? temperatureStatus(reading) : 'No sensor';
 
     return {
       room,
       reading,
       status,
       hasValue: reading?.value !== undefined,
-      temperature: reading?.value === undefined ? EMPTY : reading.value.toFixed(1),
-      delta: formatDelta(delta),
-      trend: { warming: (delta ?? 0) > 0, cooling: (delta ?? 0) < 0 },
-      style: backgroundTone(reading),
-      description: describe(room, reading, status, formatDelta(delta)),
+      temperature: reading?.value?.toFixed(1) ?? EMPTY,
+      delta: formatDelta(reading?.delta),
+      trend: temperatureTrend(reading),
+      style: reading?.value === undefined ? {} : { backgroundColor: temperatureTone(reading.value, MIN_TEMP, MAX_TEMP) },
+      description: describeTemperature(room.name, status, reading, room.shared ? 'Shared with Living Room' : ''),
     };
-  }
-
-  function statusText(room: Room, reading?: TemperatureReading) {
-    if (!room.tagId) return 'No sensor';
-    if (!reading) return 'Loading';
-    if (reading.error) return 'Unavailable';
-    if (reading.stale) return 'Stale reading';
-    if (reading.historyError) return 'History unavailable';
-    return '';
-  }
-
-  function backgroundTone(reading?: TemperatureReading) {
-    if (reading?.value === undefined || reading.error) return {};
-    return { backgroundColor: temperatureTone(reading.value, MIN_TEMP, MAX_TEMP) };
-  }
-
-  function describe(room: Room, reading: TemperatureReading | undefined, status: string, delta: string) {
-    return [
-      room.name,
-      reading?.value !== undefined ? `${reading.value.toFixed(1)} degrees Celsius` : status,
-      `Last hour: ${delta}`,
-      reading?.timestamp ? `Updated ${formatDateTime(reading.timestamp)}` : '',
-      room.shared ? 'Shared with Living Room' : '',
-      reading?.error ?? reading?.historyError ?? '',
-      reading?.stale ? 'Reading is more than 24 hours old' : '',
-    ]
-      .filter(Boolean)
-      .join('. ');
   }
 
   function onRoomClick(room: Room) {
@@ -102,7 +72,6 @@
 <style lang="scss" scoped>
   $stripe-bg: #101013;
   $room-bg: #28282c;
-  $text: #f4f4f8;
   $muted: #b6bdcb;
   $warm: #e2ac69;
   $cool: #a0b8ec;

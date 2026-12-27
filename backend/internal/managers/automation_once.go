@@ -103,7 +103,14 @@ func (manager *AutomationsManager) runStep(running *runningAutomation, timer *mo
 			if node.ID != edge.To || running.ran[key] {
 				continue
 			}
-			if manager.runAction(log.With("node", node.ID), node, running.Name+": "+manager.nodeName(node)) != nil {
+			var err error
+			manager.mutex.Lock()
+			run := manager.turnFor(node)
+			manager.mutex.Unlock()
+			run(func() {
+				err = manager.runAction(log.With("node", node.ID), node, running.Name+": "+manager.nodeName(node))
+			})
+			if err != nil {
 				succeeded = false
 				continue
 			}

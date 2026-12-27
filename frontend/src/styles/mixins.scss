@@ -1,18 +1,15 @@
-$tabletResolution: 600px;
+// Added to every component's styles by vite.config.ts.
 
-@mixin upToResolution($resolution) {
-  @media only screen and (max-width: $resolution) {
-    @content;
-  }
-}
+// ── Card colors ───────────────────────────────────────────────────────────
+$card-bg: #101013;
+$text: #f4f4f8;
+$muted: #8c93a6;
+$track: #1f2027;
 
-// The one "mobile" boundary in the app. Deliberately the same $tabletResolution
-// edge that already hides the desktop user menu and reveals the burger, so the
-// CSS shell, the burger and the JS `smDown` band cannot drift apart.
-// Note $phabletResolution is 300px, so @include phablet is true on every phone
-// and is NOT a mobile query — use this instead.
+// ── Mobile ────────────────────────────────────────────────────────────────
+// The one "mobile" edge in the app; composables/useMobile.ts has the same one.
 @mixin mobile {
-  @include upToResolution($tabletResolution) {
+  @media only screen and (max-width: 600px) {
     @content;
   }
 }

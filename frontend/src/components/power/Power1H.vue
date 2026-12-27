@@ -1,23 +1,22 @@
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+  import { computed, ref } from 'vue';
 
-  import { getLatestTagValueFloat, getPowerConsumptionNearTimestamp, getTagValueFloatTimeSeries, type TagValueTimeSeries } from '../../services/api';
-  import { TAG_POWER_TOTAL, TAG_POWER_ID_NAMES } from '../../constants/tagIds';
+  import { getPowerConsumptionNearTimestamp, getTagValueFloatTimeSeries, type TagValueTimeSeries } from '../../services/api';
+  import { TAG_POWER_TOTAL } from '../../constants/tagIds';
+  import { liveTags, recentFloat } from '../../composables/liveData';
+  import { usePolling } from '../../composables/usePolling';
+  import { EMPTY, formatTime } from '../../utils';
 
-  import { ramp, rgb } from '../../colors';
+  import { LOAD_COLORS, ramp, rgb } from '../../colors';
   import Modal from '../ui/Modal.vue';
   import type { PowerData } from '../../models';
 
   import PowerBarChartKHH from './PowerBarChartKHH.vue';
+  import { withUnknown } from './powerDevices';
 
-  const EMPTY = '\u2014';
   const MINUTE = 60 * 1000;
   const BAR_COUNT = 60;
   const MIN_SCALE_W = 1000;
-
-  const TEAL = [79, 195, 161];
-  const AMBER = [224, 163, 58];
-  const RED = [240, 100, 60];
 
   interface MinuteBar {
     time: number;
@@ -25,18 +24,16 @@
   }
 
   const series = ref<TagValueTimeSeries[]>([]);
-  const current = ref<{ power: number; time: number }>();
+  const current = computed(() => (liveTags.failed.value ? undefined : recentFloat(TAG_POWER_TOTAL)?.value));
   const windowEnd = ref(Date.now());
 
   const showDialog = ref(false);
   const dialogTitle = ref<string | undefined>();
   const dataPower = ref<PowerData[]>([]);
 
-  let intervalId: number | undefined;
-
   // ── Load colours ──────────────────────────────────────────────────────
   // Teal up to 600 W, blending to amber at 1.2 kW, then to orange-red at 2 kW and above.
-  const loadColor = (power: number) => rgb(ramp(power, [600, 1200, 2000], [TEAL, AMBER, RED]));
+  const loadColor = (power: number) => rgb(ramp(power, [600, 1200, 2000], LOAD_COLORS));
 
   // ── Last-hour data ────────────────────────────────────────────────────
   const minuteStart = (time: number) => Math.floor(time / MINUTE) * MINUTE;
@@ -49,7 +46,7 @@
     return Array.from({ length: BAR_COUNT }, (_, index) => {
       const time = lastMinute - (BAR_COUNT - 1 - index) * MINUTE;
       const isNow = index === BAR_COUNT - 1;
-      return { time, power: isNow && current.value ? current.value.power : byMinute.get(time) };
+      return { time, power: (isNow ? current.value : undefined) ?? byMinute.get(time) };
     });
   });
 
@@ -68,14 +65,14 @@
     };
   });
 
-  const scaleMax = computed(() => Math.max(stats.value?.peak ?? 0, current.value?.power ?? 0, MIN_SCALE_W));
+  const scaleMax = computed(() => Math.max(stats.value?.peak ?? 0, current.value ?? 0, MIN_SCALE_W));
 
-  const currentText = computed(() => (current.value ? current.value.power.toFixed(2) : EMPTY));
-  const currentStyle = computed(() => (current.value ? { color: loadColor(current.value.power) } : {}));
+  const currentText = computed(() => current.value?.toFixed(2) ?? EMPTY);
+  const currentStyle = computed(() => (current.value === undefined ? {} : { color: loadColor(current.value) }));
 
   const nowVsAverage = computed(() => {
-    if (!current.value || !stats.value || stats.value.average === 0) return EMPTY;
-    const percent = Math.round(((current.value.power - stats.value.average) / stats.value.average) * 100);
+    if (current.value === undefined || !stats.value || stats.value.average === 0) return EMPTY;
+    const percent = Math.round(((current.value - stats.value.average) / stats.value.average) * 100);
     return `${percent > 0 ? '+' : ''}${percent}%`;
   });
 
@@ -91,84 +88,45 @@
     return value === undefined ? EMPTY : `${Math.round(value)}`;
   }
 
-  const fetchData = async () => {
+  usePolling(async () => {
     const now = Date.now();
     const start = minuteStart(now) - (BAR_COUNT - 1) * MINUTE;
-
-    const [latest, rows] = await Promise.allSettled([
-      getLatestTagValueFloat(TAG_POWER_TOTAL),
-      getTagValueFloatTimeSeries(TAG_POWER_TOTAL, new Date(start).toISOString(), new Date(now).toISOString(), 1),
-    ]);
-
+    try {
+      series.value = await getTagValueFloatTimeSeries(TAG_POWER_TOTAL, new Date(start).toISOString(), new Date(now).toISOString(), 1);
+    } catch (error) {
+      console.error('Error loading the last hour of power:', error);
+    }
     windowEnd.value = now;
-    if (latest.status === 'fulfilled' && latest.value) {
-      current.value = { power: Number(latest.value.value), time: Date.parse(latest.value.timestamp ?? latest.value.time) };
-    }
-    if (rows.status === 'fulfilled') {
-      series.value = rows.value;
-    }
-  };
+  }, 30000);
 
   // ── Per-device breakdown for a clicked minute ─────────────────────────
-  const clickOnBar = (bar: MinuteBar) => {
+  let latestRequest = 0;
+
+  const clickOnBar = async (bar: MinuteBar) => {
     if (bar.power === undefined) return;
-    getPowerConsumptionNearTimestamp(new Date(bar.time).toISOString())
-      .then((json) => {
-        const powerData: PowerData[] = [];
+    const request = ++latestRequest;
+    try {
+      const readings = (await getPowerConsumptionNearTimestamp(new Date(bar.time).toISOString())).flatMap(({ tag, value }) =>
+        value !== null && value > 0 ? [{ power: Math.round(value), name: tag.name, tagId: tag.id }] : [],
+      );
+      const total = readings.find((reading) => reading.tagId === TAG_POWER_TOTAL);
+      // A slower answer to an older click is ignored.
+      if (request !== latestRequest || !total) return;
 
-        const houseCurrentWatts = json.find((element) => element.tag.id === TAG_POWER_TOTAL);
-        if (!houseCurrentWatts || houseCurrentWatts.value === null) return;
-        const totalPower = houseCurrentWatts.value;
-        dialogTitle.value = `Power Consumption - ${new Date(bar.time).toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: false,
-        })}`;
-
-        json.forEach((element) => {
-          if (element.value !== null && element.value > 0) {
-            powerData.push({
-              power: Math.round(element.value),
-              name: TAG_POWER_ID_NAMES[element.tag.id] ?? element.tag.name,
-              tagId: element.tag.id,
-            });
-          }
-        });
-
-        // Unknown is the difference between the total and the sum of known devices.
-        const sumOfKnown = powerData.filter((item) => item.tagId !== TAG_POWER_TOTAL).reduce((sum, item) => sum + item.power, 0);
-        const unknownPower = totalPower - sumOfKnown;
-
-        if (unknownPower > 0) {
-          powerData.push({
-            power: Math.round(unknownPower),
-            name: 'unknown',
-            tagId: 0,
-          });
-        }
-
-        dataPower.value = powerData;
-        showDialog.value = true;
-      })
-      .catch((err) => {
-        console.error('Error fetching power consumption data:', err);
-      });
+      dialogTitle.value = `Power Consumption - ${formatTime(new Date(bar.time))}`;
+      dataPower.value = withUnknown(
+        readings.filter((reading) => reading !== total),
+        total.power,
+      );
+      showDialog.value = true;
+    } catch (error) {
+      console.error('Error loading the power of the devices:', error);
+    }
   };
 
   const closeDialog = () => {
     showDialog.value = false;
   };
-
-  onMounted(() => {
-    void fetchData();
-    intervalId = window.setInterval(fetchData, 30000);
-  });
-
-  onBeforeUnmount(() => {
-    if (intervalId) {
-      clearInterval(intervalId);
-    }
-  });
 </script>
 
 <template>
@@ -213,7 +171,7 @@
         class="bar"
         :class="{ now: index === BAR_COUNT - 1 }"
         :style="barStyle(bar)"
-        :aria-label="`${new Date(bar.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${formatWatts(bar.power)} W`"
+        :aria-label="`${formatTime(new Date(bar.time))}: ${formatWatts(bar.power)} W`"
         @click="clickOnBar(bar)"
       />
     </div>
@@ -233,9 +191,6 @@
 </template>
 
 <style lang="scss" scoped>
-  $card-bg: #101013;
-  $text: #f4f4f8;
-  $muted: #8c93a6;
   $unit: #b9b4e6;
 
   // ── Card ──────────────────────────────────────────────────────────────

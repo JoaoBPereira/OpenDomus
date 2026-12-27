@@ -1,14 +1,14 @@
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+  import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
   import { ramp, rgb } from '../../colors';
-  import { createAutomation, deleteAutomation, getAutomations, getDevices, getLatestTagValueFloat, getTags, setTargetTemperature, updateAutomation } from '../../services/api';
+  import { latestFloat, liveAutomations, liveDevices, liveTags } from '../../composables/liveData';
+  import { createAutomation, deleteAutomation, getAutomations, setTargetTemperature, updateAutomation } from '../../services/api';
+  import { addDays, dayKey, EMPTY, hourOf } from '../../utils';
   import { overrideAutomation, overrideAutomationOf, overrideOf, readOverrides, scheduleOf, type Overrides } from './schedule';
 
   const props = defineProps<{ name: string; targetTagId: number; currentTempTagId: number; heatingTagId: number; enabledTagId: number }>();
 
-  const EMPTY = '—';
-  const TIME_ZONE = 'Europe/Lisbon';
   const STEP = 0.5;
   const BLUE = [123, 123, 255];
   const GREY = [152, 152, 162];
@@ -33,20 +33,20 @@
   const scheduleFailed = ref(false);
   const saveFailed = ref(false);
 
-  // The thermostat is the device of the target tag, and its temperature is the temperature tag of that device.
-  const deviceId = ref<number>();
-  let deviceHost = '';
+  // The thermostat is the device of the target tag.
+  const deviceId = computed(() => liveTags.data.value?.find((tag) => tag.id === props.targetTagId)?.deviceId);
+  const deviceHost = computed(() => liveDevices.data.value?.find((device) => device.id === deviceId.value)?.url ?? '');
   // The backend reads the thermostat again a few seconds after a change.
   const REFRESH_AFTER_SAVE = 6000;
   const LOCK_AFTER = 30000;
   let lockTimer: number | undefined;
-  let intervalId: number | undefined;
   let targetTimer: number | undefined;
   let refreshTimer: number | undefined;
   let queue = Promise.resolve();
   let saving = 0;
   let sliding = false;
-  let edits = 0;
+  // When the last edit was made or sent
+  let changedAt = 0;
 
   // ── Scale ───────────────────────────────────────────────────────────────
   const min = COOL;
@@ -85,72 +85,38 @@
   const pad = (hour: number) => hour.toString().padStart(2, '0');
 
   // ── Loading and saving ──────────────────────────────────────────────────
-  async function latestValue(tagId: number) {
-    return (await getLatestTagValueFloat(tagId))?.value;
-  }
-
-  async function findDevice() {
-    if (deviceId.value !== undefined) return;
-    const [tags, devices] = await Promise.all([getTags(), getDevices()]);
-    const id = tags.find((tag) => tag.id === props.targetTagId)?.deviceId;
-    deviceHost = devices.find((device) => device.id === id)?.url ?? '';
-    deviceId.value = id;
-  }
-
   // An answer older than the last edit would undo it on screen.
-  const outdated = (editsBefore: number) => editsBefore !== edits || saving > 0 || sliding || targetTimer !== undefined;
+  const outdated = (requestedAt: number) => requestedAt < changedAt || saving > 0 || sliding || targetTimer !== undefined;
 
-  async function loadValues() {
-    const editsBefore = edits;
-    try {
-      const [latestTarget, latestHeating, latestTemperature, latestEnabled] = await Promise.all([
-        latestValue(props.targetTagId),
-        latestValue(props.heatingTagId),
-        latestValue(props.currentTempTagId),
-        latestValue(props.enabledTagId),
-      ]);
-      valuesFailed.value = false;
-      heating.value = Boolean(latestHeating);
-      current.value = latestTemperature;
-      // Without a value yet the card keeps its normal look.
-      disabled.value = latestEnabled !== undefined && !latestEnabled;
-      // A blocked slider no longer reports its release.
-      if (disabled.value) sliding = false;
-      if (!outdated(editsBefore)) target.value = latestTarget;
-    } catch {
-      valuesFailed.value = true;
-    }
+  function showValues() {
+    hourNow.value = hourOf(new Date());
+    valuesFailed.value = liveTags.failed.value || deviceId.value === undefined;
+    if (valuesFailed.value) return;
+    heating.value = Boolean(latestFloat(props.heatingTagId)?.value);
+    current.value = latestFloat(props.currentTempTagId)?.value;
+    // Without a value yet the card keeps its normal look.
+    disabled.value = latestFloat(props.enabledTagId)?.value === 0;
+    // A blocked slider no longer reports its release.
+    if (disabled.value) sliding = false;
+    if (!outdated(liveTags.requestedAt.value)) target.value = latestFloat(props.targetTagId)?.value;
   }
 
   // The schedule is the one of the automations that set the target.
-  async function loadSchedule() {
-    const editsBefore = edits;
-    try {
-      const automations = await getAutomations();
-      scheduleFailed.value = false;
-      if (outdated(editsBefore)) return;
-      const now = new Date();
-      const today = new Date(now.toLocaleDateString('en-CA', { timeZone: TIME_ZONE }));
-      const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
-      schedule.value = [...scheduleOf(automations, deviceHost, today), scheduleOf(automations, deviceHost, tomorrow)[0]];
-      overrides.value = readOverrides(overrideAutomationOf(automations, deviceHost), deviceHost, now, hourOf(now));
-    } catch {
-      scheduleFailed.value = true;
-    }
+  function showSchedule() {
+    scheduleFailed.value = liveAutomations.failed.value || liveDevices.failed.value;
+    const automations = liveAutomations.data.value;
+    if (!automations || !deviceHost.value || outdated(liveAutomations.requestedAt.value)) return;
+    const now = new Date();
+    const today = dayKey(now);
+    schedule.value = [...scheduleOf(automations, deviceHost.value, new Date(today)), scheduleOf(automations, deviceHost.value, new Date(addDays(today, 1)))[0]];
+    overrides.value = readOverrides(overrideAutomationOf(automations, deviceHost.value), deviceHost.value, now, hourOf(now));
   }
 
-  const hourOf = (date: Date) => Number(date.toLocaleTimeString('en-GB', { hour: '2-digit', timeZone: TIME_ZONE }));
+  // MainView keeps the shared data fresh. The times change after every request, also a failed one.
+  watch(liveTags.requestedAt, (requestedAt) => requestedAt && showValues(), { immediate: true });
+  watch([liveAutomations.requestedAt, liveDevices.requestedAt, deviceHost], showSchedule, { immediate: true });
 
-  async function load() {
-    hourNow.value = hourOf(new Date());
-    try {
-      await findDevice();
-    } catch {
-      valuesFailed.value = true;
-      return;
-    }
-    await Promise.all([loadValues(), loadSchedule()]);
-  }
+  const load = () => Promise.all([liveTags.refresh(), liveAutomations.refresh()]);
 
   // Sends the edits one after the other, then shows what the thermostat really has.
   function save(request: () => Promise<unknown>) {
@@ -166,7 +132,8 @@
       })
       .then(() => {
         saving--;
-        if (!saving) return load();
+        changedAt = Date.now();
+        if (!saving) void load();
       });
   }
 
@@ -192,7 +159,7 @@
 
   function editTarget(temperature: number) {
     unlock();
-    edits++;
+    changedAt = Date.now();
     saveFailed.value = false;
     target.value = Math.min(Math.max(temperature, min), max);
     clearTimeout(targetTimer);
@@ -229,25 +196,32 @@
     const now = new Date();
     const thisHour = hourOf(now);
     if (hour < thisHour) return;
-    const saved = overrideAutomationOf(await getAutomations(), deviceHost);
-    const wanted = readOverrides(saved, deviceHost, now, thisHour);
+    const host = deviceHost.value;
+    const setTarget = (temperature: number) => setTargetTemperature(deviceId.value!, temperature);
+    const saved = overrideAutomationOf(await getAutomations(), host);
+    const wanted = readOverrides(saved, host, now, thisHour);
+
+    // Back to the schedule before its automation goes: if this fails, the automation still ends the override.
+    if (hour === thisHour && override === undefined) await setTarget(schedule.value[hour]!);
+
     if (override === undefined) delete wanted[hour];
     else wanted[hour] = override;
     if (Object.keys(wanted).length) {
-      const automation = overrideAutomation(wanted, schedule.value, deviceHost, now, thisHour);
+      const automation = overrideAutomation(wanted, schedule.value, host, now, thisHour);
       await (saved ? updateAutomation(saved.id, automation) : createAutomation(automation));
     } else if (saved) {
       await deleteAutomation(saved.id);
     }
-    // The automation only starts the override; this also ends it, and shows the new target at once.
-    if (hour === thisHour) await setTargetTemperature(deviceId.value!, override ?? schedule.value[hour]!);
+
+    // The automation only sets the hours to come.
+    if (hour === thisHour && override !== undefined) await setTarget(override);
   }
 
   function toggleHour(hour: number) {
     if (!canToggle(hour)) return;
     unlock();
     saveTarget();
-    edits++;
+    changedAt = Date.now();
     saveFailed.value = false;
     const override = hour in overrides.value ? undefined : overrideOf(schedule.value[hour]!);
     if (override === undefined) delete overrides.value[hour];
@@ -255,13 +229,7 @@
     save(() => saveOverride(hour, override));
   }
 
-  onMounted(() => {
-    void load();
-    intervalId = window.setInterval(load, 30000);
-  });
-
   onBeforeUnmount(() => {
-    clearInterval(intervalId);
     clearTimeout(refreshTimer);
     clearTimeout(lockTimer);
     saveTarget();
@@ -371,11 +339,7 @@
 </template>
 
 <style lang="scss" scoped>
-  $card-bg: #101013;
   $card-bg-disabled: #2b2b31;
-  $text: #f4f4f8;
-  $muted: #8c93a6;
-  $track: #1f2027;
   $slot: #18181d;
   $border: #34343c;
   $blue: #9a9aff;

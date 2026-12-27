@@ -1,9 +1,10 @@
 <script setup lang="ts">
-  import { computed, onMounted, onUnmounted, ref } from 'vue';
+  import { computed, onMounted, ref } from 'vue';
   import { useRouter } from 'vue-router';
 
+  import { usePolling } from '../composables/usePolling';
   import { login as apiLogin } from '../services/api';
-  import { clearJwt, getJwt, isJwtExpired } from '../utils';
+  import { clearJwt, formatTime, getJwt, isJwtExpired, TIME_ZONE } from '../utils';
 
   const router = useRouter();
 
@@ -16,23 +17,31 @@
   const error = ref<string | null>(null);
 
   const now = ref(new Date());
-  let clockTimer: ReturnType<typeof setInterval> | undefined;
+  usePolling(() => (now.value = new Date()), 1000);
 
-  const clockTime = computed(() => now.value.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }));
+  const clockTime = computed(() => formatTime(now.value));
   const clockDate = computed(() => {
-    const weekday = now.value.toLocaleDateString('en-GB', { weekday: 'long' });
-    const dayMonth = now.value.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    const weekday = now.value.toLocaleDateString('en-GB', { timeZone: TIME_ZONE, weekday: 'long' });
+    const dayMonth = now.value.toLocaleDateString('en-GB', { timeZone: TIME_ZONE, day: 'numeric', month: 'short' });
     return `${weekday} · ${dayMonth}`;
   });
+
+  function loginError(status: number) {
+    if (status === 401) return 'Login failed. Please check your credentials.';
+    if (status === 429) return 'Too many login attempts. Please try again later.';
+    return `The server could not sign you in (error ${status}). Please try again later.`;
+  }
 
   const handleSubmit = async () => {
     loading.value = true;
     error.value = null;
 
     try {
-      const response = await apiLogin(username.value, password.value);
+      const response = await apiLogin(username.value, password.value).catch(() => {
+        throw new Error('The server cannot be reached. Please try again later.');
+      });
       if (!response.ok) {
-        throw new Error('Login failed. Please check your credentials.');
+        throw new Error(loginError(response.status));
       }
 
       const data = await response.json();
@@ -53,8 +62,6 @@
   };
 
   onMounted(() => {
-    clockTimer = setInterval(() => (now.value = new Date()), 1000);
-
     const oldJWT = getJwt();
     if (oldJWT && !isJwtExpired(oldJWT)) {
       void router.push('/main');
@@ -69,8 +76,6 @@
       checking.value = false;
     }, 500);
   });
-
-  onUnmounted(() => clearInterval(clockTimer));
 </script>
 
 <template>
@@ -140,7 +145,6 @@
   $card: #101114;
   $input: #16181c;
   $border: #25272d;
-  $muted: #8c93a6;
   $mono: 'JetBrains Mono', 'Fira Code', Consolas, 'Courier New', monospace;
 
   .login-page {

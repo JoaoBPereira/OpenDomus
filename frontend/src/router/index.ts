@@ -1,6 +1,5 @@
 import { createRouter, createWebHashHistory } from 'vue-router';
 import LoginView from '../views/LoginView.vue';
-import MainView from '../views/MainView.vue';
 import { getJwt, isJwtExpired } from '../utils';
 
 const router = createRouter({
@@ -8,7 +7,7 @@ const router = createRouter({
   routes: [
     { path: '/', redirect: '/login' },
     { path: '/login', component: LoginView },
-    { path: '/main', component: MainView, meta: { requiresAuth: true } },
+    { path: '/main', component: () => import('../views/MainView.vue'), meta: { requiresAuth: true } },
   ],
 });
 

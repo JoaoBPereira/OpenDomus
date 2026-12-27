@@ -3,7 +3,6 @@
  * All API calls to the backend server should go through this service
  */
 
-import router from '../router';
 import { clearJwt, getJwt } from '../utils';
 
 // Helper function to get auth headers
@@ -12,23 +11,29 @@ const getAuthHeaders = () => ({
   Authorization: `Bearer ${getJwt()}`,
 });
 
-// Clears the session and sends the user to the login page on 401
-const handleUnauthorized = (response: Response) => {
-  if (response.status !== 401) return;
-  clearJwt();
-  if (router.currentRoute.value.path !== '/login') {
-    void router.push('/login');
-  }
+let unauthorizedHandler = () => {};
+
+/** Called after a 401 has cleared the session. A callback, as importing the router here would be circular. */
+export const onUnauthorized = (handler: () => void) => {
+  unauthorizedHandler = handler;
 };
+
+// A little longer than the 30 seconds the backend gives a database query.
+const REQUEST_TIMEOUT = 35000;
+
+const request = (url: string, options?: RequestInit) => fetch(url, { ...options, signal: AbortSignal.timeout(REQUEST_TIMEOUT) });
 
 // Helper function to make authenticated GET requests
 const authenticatedFetch = async <T>(endpoint: string, method = 'GET', body?: Record<string, unknown>): Promise<T> => {
-  const response = await fetch(Config.serverURL + endpoint, {
+  const response = await request(Config.serverURL + endpoint, {
     method,
     headers: getAuthHeaders(),
     ...(body && { body: JSON.stringify(body) }),
   });
-  handleUnauthorized(response);
+  if (response.status === 401) {
+    clearJwt();
+    unauthorizedHandler();
+  }
   if (!response.ok) {
     throw new Error(`API error: ${response.status} ${response.statusText}`);
   }
@@ -38,7 +43,7 @@ const authenticatedFetch = async <T>(endpoint: string, method = 'GET', body?: Re
 // ============= Authentication APIs =============
 
 export const login = async (username: string, password: string) => {
-  const response = await fetch(`${Config.serverURL}login`, {
+  const response = await request(`${Config.serverURL}login`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -52,15 +57,6 @@ export const login = async (username: string, password: string) => {
 
 export const getTags = async (): Promise<Tag[]> => {
   return authenticatedFetch<Tag[]>(`getTags`);
-};
-
-/** null when the tag never had a value */
-export const getLatestTagValueFloat = async (tagId: number | string): Promise<TagValueFloat | null> => {
-  return authenticatedFetch<TagValueFloat | null>(`latestTagValueFloat/${tagId}`);
-};
-
-export const getTagValueBooleanHistory = async (tagId: number | string, count: number, offset = 0): Promise<TagValueBoolean[]> => {
-  return authenticatedFetch<TagValueBoolean[]>(`tagValueBooleanHistory/${tagId}?count=${count}&offset=${offset}`);
 };
 
 export const getTagValueFloat = async (tagId: number | string, startDate: string, endDate: string): Promise<TagValueFloat[]> => {
@@ -100,7 +96,7 @@ export const getPowerConsumptionNearTimestamp = async (timestamp: string): Promi
 // ============= Server APIs =============
 
 export const getServerVersion = async (): Promise<string> => {
-  const response = await fetch(Config.serverURL);
+  const response = await request(Config.serverURL);
   if (!response.ok) {
     throw new Error(`API error: ${response.status} ${response.statusText}`);
   }
@@ -228,14 +224,14 @@ export interface Tag {
   periodicityCount: number;
   expiresIn: number;
   enabled: boolean;
-  latestValue: TagValueFloat | TagValueBoolean | TagValueLocation;
+  /** null when the tag never had a value */
+  latestTagValue: TagValueFloat | TagValueBoolean | TagValueLocation | null;
   displayIn: string[];
 }
 
 export interface TagValueFloat {
   value: number;
   time: string;
-  timestamp?: string;
 }
 
 export interface TagValueLocation {

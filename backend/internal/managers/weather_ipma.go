@@ -126,7 +126,7 @@ func (manager *WeatherIPMAManager) Start() error {
 
 // Stop ends the refreshes and forgets the forecast
 func (manager *WeatherIPMAManager) Stop() {
-	manager.refreshJob.Cancel()
+	manager.refreshJob.Stop()
 	manager.refreshJob = nil
 	manager.setWeatherData(nil)
 }
@@ -144,8 +144,8 @@ func (manager *WeatherIPMAManager) setWeatherData(weatherData *IPMAWeatherForeca
 	manager.weatherData = weatherData
 }
 
-func (manager *WeatherIPMAManager) refresh() {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func (manager *WeatherIPMAManager) refresh(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	weatherData, err := manager.fetch(ctx)
 	if err != nil {

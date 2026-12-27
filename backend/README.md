@@ -37,7 +37,7 @@ is read once, to create the `admin` user when it does not exist.
 cmd/od/            main.go (config, database, signals), app.go (wires the managers and servers)
 internal/
   config/           Config, loaded once from the environment
-  postgres/         connection pool (Query, QueryInto, Exec) and the schema migrations
+  postgres/         connection pool (QueryInto, Exec, InTx) and the schema migrations
   logger/           slog handler: console, daily od-*.log file, public.log table
   httpclient/       shared http.Client (timeouts come from the context)
   parse/            loosely typed values (numbers as strings, dates) into Go values
@@ -72,7 +72,8 @@ The REST routes are registered in lowercase too, for the clients written when Ex
 - `saveTagValue` answers the text `true`, or 400 / 404 / 500 with `{ "message": ... }`. The optional `timestamp` is a date
   or Unix seconds or milliseconds, from 1970 to at most 5 minutes in the future. `location` uses the time of arrival
   instead of a timestamp it cannot use.
-- Saving devices and tags and `POST /restart` need the admin role. An edited device or tag is in use at once.
+- Saving devices, tags and automations and `POST /restart` need the admin role, except the automations that only set the
+  target of a thermostat on some dates, which the dashboard saves for any user. An edited device or tag is in use at once.
 - `PUT /devices/:id` and `PUT /tags/:id` write every column, so they need the same fields as the `POST`.
 - Values older than the `expiresIn` days of their tag are deleted at 01:00, locations too; 0 keeps them forever.
 

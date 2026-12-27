@@ -40,11 +40,6 @@ func NewEcoForest(deps Deps, fields models.DeviceFields, auth string) (*EcoFores
 	return device, nil
 }
 
-// Stop ends the reading
-func (device *EcoForest) Stop() {
-	device.stop()
-}
-
 func (device *EcoForest) poll(ctx context.Context) {
 	tags := []ecoForestTag{}
 	for _, tag := range device.tags {

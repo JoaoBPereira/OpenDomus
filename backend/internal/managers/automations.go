@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"od/internal/config"
+	"od/internal/devices"
 	"od/internal/httpclient"
 	"od/internal/models"
 	"od/internal/postgres"
@@ -37,6 +39,7 @@ type AutomationsManager struct {
 
 	mutex   sync.Mutex // timers and tag values evaluate from their own goroutines
 	running []*runningAutomation
+	turns   map[string]<-chan struct{} // by target: closed when the last action queued for it ends, see turnFor
 }
 
 type runningAutomation struct {
@@ -54,7 +57,7 @@ func newRunningAutomation(automation models.Automation) *runningAutomation {
 
 // NewAutomationsManager builds the manager
 func NewAutomationsManager(cfg *config.Config, db *postgres.DB, tags *TagsManager, devices *DevicesManager, http *httpclient.Client) *AutomationsManager {
-	return &AutomationsManager{cfg: cfg, db: db, tags: tags, devices: devices, http: http}
+	return &AutomationsManager{cfg: cfg, db: db, tags: tags, devices: devices, http: http, turns: map[string]<-chan struct{}{}}
 }
 
 // Start loads the enabled automations and schedules their timers. An automation that fails to
@@ -115,7 +118,7 @@ func (manager *AutomationsManager) startOne(automation models.Automation) {
 // scheduleNode starts the job that fires a timer, sunrise or sunset node. The other nodes have
 // none, and a node that cannot be scheduled is logged and skipped: both return nil.
 func (manager *AutomationsManager) scheduleNode(running *runningAutomation, node models.AutomationNode) *schedule.Job {
-	fire := func() { manager.evaluate(running, node.ID, "", "") }
+	fire := func(context.Context) { manager.evaluate(running, node.ID, "", "") }
 
 	switch node.Type {
 	case models.NodeTimer:
@@ -153,7 +156,7 @@ func (manager *AutomationsManager) Stop() {
 
 func (running *runningAutomation) stop() {
 	for _, job := range running.jobs {
-		job.Cancel()
+		job.Cancel() // not Stop: the caller holds the mutex evaluate waits for, and stopped ends it
 	}
 	for _, wait := range running.waits {
 		wait.Stop()
@@ -246,12 +249,38 @@ func (manager *AutomationsManager) evaluate(running *runningAutomation, firedNod
 		case fired || !wasOn:
 			// an action runs when its input becomes true, and again on every timer or wait firing
 			// while it is true
-			go manager.runAction(log.With("node", node.ID), node, running.Name+": "+name)
+			run := manager.turnFor(node)
+			go run(func() { manager.runAction(log.With("node", node.ID), node, running.Name+": "+name) })
 			done = append(done, name)
 		}
 	}
 	if len(done) > 0 {
 		log.Info(running.Name+": run", "cause", cause, "did", strings.Join(done, ", "))
+	}
+}
+
+// turnFor puts an action in the queue of what it acts on (a device, a host, WhatsApp): the function it
+// returns waits for the earlier ones, so an "on" that takes long never lands after the "off" that
+// followed it. The function has to be called. The caller holds the mutex.
+func (manager *AutomationsManager) turnFor(node models.AutomationNode) func(action func()) {
+	target := node.Type
+	switch node.Type {
+	case models.NodeDevice:
+		target = fmt.Sprint("device ", node.DeviceID)
+	case models.NodeHTTP:
+		if address, err := url.Parse(node.URL); err == nil {
+			target = "host " + address.Host
+		}
+	}
+	earlier := manager.turns[target]
+	ended := make(chan struct{})
+	manager.turns[target] = ended
+	return func(action func()) {
+		defer close(ended)
+		if earlier != nil {
+			<-earlier
+		}
+		action()
 	}
 }
 
@@ -319,6 +348,27 @@ func ValidateAutomation(automation *models.Automation) error {
 		return errors.New("name must be 256 characters or fewer")
 	}
 	return validateGraph(automation.Graph)
+}
+
+// IsThermostatOverride reports whether the automation only sets the target of the thermostats on some
+// dates, which is what the dashboard saves. Any user may save one; the others can call any address and
+// switch any device, so they are for an admin.
+func (manager *AutomationsManager) IsThermostatOverride(automation *models.Automation) bool {
+	for _, node := range automation.Graph.Nodes {
+		if !(node.Type == models.NodeTimer && node.At != nil) && !manager.setsThermostat(node) {
+			return false
+		}
+	}
+	return true
+}
+
+func (manager *AutomationsManager) setsThermostat(node models.AutomationNode) bool {
+	for _, device := range manager.devices.Devices() {
+		if thermostat, isThermostat := device.(*devices.ST1820); isThermostat && thermostat.SetsTarget(node) {
+			return true
+		}
+	}
+	return false
 }
 
 const automationColumns = "id, name, enabled, graph"

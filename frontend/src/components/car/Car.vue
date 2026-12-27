@@ -1,8 +1,9 @@
 <script setup lang="ts">
-  import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue';
+  import { computed, inject } from 'vue';
 
-  import { getTagValueBooleanHistory, getLatestTagValueFloat } from '../../services/api';
+  import { latestBoolean, latestFloat, liveTags } from '../../composables/liveData';
   import { openChartKey } from '../../composables/useOpenChart';
+  import { EMPTY } from '../../utils';
 
   const props = defineProps<{
     label: string;
@@ -13,21 +14,11 @@
 
   const openChart = inject(openChartKey)!;
 
-  const EMPTY = '\u2014';
   const SEGMENTS = 10;
 
-  const battery = ref<number>();
-  const pluggedIn = ref(false);
-
-  let intervalId: number | undefined;
-
-  const fetchData = async () => {
-    const [level, plug] = await Promise.allSettled([getLatestTagValueFloat(props.batteryTagId), getTagValueBooleanHistory(props.plugTagId, 1)]);
-    if (level.status === 'fulfilled') battery.value = level.value?.value;
-    else console.error('Error loading the car battery:', level.reason);
-    if (plug.status === 'fulfilled') pluggedIn.value = Boolean(plug.value[0]?.value);
-    else console.error('Error loading the car plug:', plug.reason);
-  };
+  const battery = computed(() => latestFloat(props.batteryTagId)?.value);
+  const pluggedIn = computed(() => Boolean(latestBoolean(props.plugTagId)?.value));
+  const offline = liveTags.failed;
 
   // Any charge lights the first segment, matching the old display.
   const litSegments = computed(() => {
@@ -36,27 +27,16 @@
   });
 
   const batteryText = computed(() => (battery.value === undefined ? EMPTY : Math.round(battery.value).toString()));
-  const plugText = computed(() => (pluggedIn.value ? 'Plugged in' : 'Unplugged'));
+  const plugText = computed(() => (offline.value ? 'Offline' : pluggedIn.value ? 'Plugged in' : 'Unplugged'));
   const description = computed(() => `${props.label} battery ${batteryText.value}%. ${plugText.value}. Show chart`);
 
   function onCardClick() {
-    openChart(props.batteryTagId.toString(), props.label, 0, 100, props.locationTagId);
+    openChart(props.batteryTagId, props.label, 0, 100, props.locationTagId);
   }
-
-  onMounted(() => {
-    void fetchData();
-    intervalId = window.setInterval(fetchData, 10000);
-  });
-
-  onBeforeUnmount(() => {
-    if (intervalId) {
-      clearInterval(intervalId);
-    }
-  });
 </script>
 
 <template>
-  <button type="button" class="carCard" :class="{ pluggedIn }" :aria-label="description" @click="onCardClick">
+  <button type="button" class="carCard" :class="{ pluggedIn, staleCard: offline }" :aria-label="description" @click="onCardClick">
     <h2>{{ label }}</h2>
 
     <span class="display">
@@ -88,10 +68,6 @@
 </template>
 
 <style lang="scss" scoped>
-  $card-bg: #101013;
-  $text: #f4f4f8;
-  $muted: #8c93a6;
-  $track: #1f2027;
   $charge: #9ccc85;
   $teal: #4fc3a1;
   $teal-light: #7ddcb4;

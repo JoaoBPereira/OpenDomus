@@ -9,17 +9,8 @@ export function toKwh(value: number, scale: string) {
   return value;
 }
 
-export function startOfDay(date = new Date()) {
-  const start = new Date(date);
-  start.setHours(0, 0, 0, 0);
-  return start;
-}
-
-export function startOfMonth(date = new Date()) {
-  const start = startOfDay(date);
-  start.setDate(1);
-  return start;
-}
+/** The first day of the month of a yyyy-mm-dd day */
+export const firstOfMonth = (day: string) => `${day.slice(0, 8)}01`;
 
 export async function getKwh(tagId: number, scale: string, from: Date, to = new Date()) {
   const value = await getPowerConsumption(tagId, from.toISOString(), to.toISOString());

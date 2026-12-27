@@ -42,26 +42,6 @@ func withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, QueryTimeout)
 }
 
-// Query runs a SELECT (or a statement with RETURNING) and returns every row as a map of column
-// name to value. A NULL column is nil in the map; an empty result is an empty slice, not nil.
-func (db *DB) Query(ctx context.Context, sql string, args ...any) ([]map[string]any, error) {
-	ctx, cancel := withTimeout(ctx)
-	defer cancel()
-
-	rows, err := db.pool.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, err
-	}
-	result, err := pgx.CollectRows(rows, pgx.RowToMap)
-	if err != nil {
-		return nil, err
-	}
-	if result == nil {
-		result = []map[string]any{}
-	}
-	return result, nil
-}
-
 // QueryInto runs a query and scans every row into the slice of structs that target points to
 // (var rows []userRow; db.QueryInto(ctx, &rows, ...)). Columns are matched to fields by the db
 // tag or the lower-cased field name, also inside embedded structs; columns without a field are

@@ -3,8 +3,10 @@
 package schedule
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -13,14 +15,20 @@ import (
 // Job is a function running on a schedule. A run that is still going when the next one is due makes
 // that one skipped, and a panic is logged instead of stopping the process.
 type Job struct {
-	cron  *cron.Cron
-	entry cron.EntryID
+	cron    *cron.Cron
+	entry   cron.EntryID
+	ctx     context.Context // given to every run; Cancel ends it
+	cancel  context.CancelFunc
+	running sync.Mutex // held during a run
 }
+
+// stopTimeout is how long Stop waits for a run that does not notice its context has ended
+const stopTimeout = 5 * time.Second
 
 var parser = cron.NewParser(cron.SecondOptional | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
 
 // New starts running the function on the given cron expression
-func New(expression string, run func()) (*Job, error) {
+func New(expression string, run func(ctx context.Context)) (*Job, error) {
 	timing, err := parser.Parse(expression)
 	if err != nil {
 		return nil, fmt.Errorf("invalid cron expression %q: %w", expression, err)
@@ -28,25 +36,55 @@ func New(expression string, run func()) (*Job, error) {
 	return start(timing, run), nil
 }
 
-func start(timing cron.Schedule, run func()) *Job {
+func start(timing cron.Schedule, run func(ctx context.Context)) *Job {
+	job := &Job{}
+	job.ctx, job.cancel = context.WithCancel(context.Background())
 	// Recover is the inner one: SkipIfStillRunning never runs again after a panic goes through it
-	jobCron := cron.New(cron.WithChain(cron.SkipIfStillRunning(cronLogger{}), cron.Recover(cronLogger{})))
-	entry := jobCron.Schedule(timing, cron.FuncJob(run))
-	jobCron.Start()
-	return &Job{cron: jobCron, entry: entry}
+	job.cron = cron.New(cron.WithChain(cron.SkipIfStillRunning(cronLogger{}), cron.Recover(cronLogger{})))
+	job.entry = job.cron.Schedule(timing, cron.FuncJob(func() {
+		job.running.Lock()
+		defer job.running.Unlock()
+		if job.ctx.Err() == nil {
+			run(job.ctx)
+		}
+	}))
+	job.cron.Start()
+	return job
 }
 
-// Run runs the function now, unless it is already running
+// Run runs the function now, unless it is already running or the job was cancelled
 func (job *Job) Run() {
 	job.cron.Entry(job.entry).WrappedJob.Run()
 }
 
-// Cancel stops the job. Safe to call on a nil job.
+// Cancel stops the job and ends the context of a run that is going, without waiting for it. Safe to
+// call on a nil job.
 func (job *Job) Cancel() {
 	if job == nil {
 		return
 	}
 	job.cron.Stop()
+	job.cancel()
+}
+
+// Stop is Cancel, and waits a moment for the run that is going. The caller must not hold a lock that
+// the run needs.
+func (job *Job) Stop() {
+	if job == nil {
+		return
+	}
+	job.Cancel()
+	ended := make(chan struct{})
+	go func() {
+		job.running.Lock()
+		defer job.running.Unlock()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(stopTimeout):
+		slog.Warn("schedule: a job is still running after it was stopped")
+	}
 }
 
 // Validate checks a cron expression without scheduling it
@@ -67,7 +105,7 @@ func (next nextFunc) Next(after time.Time) time.Time {
 
 // NewFunc starts running the function at the times returned by next (for times that change
 // every day, like sunrise)
-func NewFunc(next func(after time.Time) time.Time, run func()) *Job {
+func NewFunc(next func(after time.Time) time.Time, run func(ctx context.Context)) *Job {
 	return start(nextFunc(next), run)
 }
 

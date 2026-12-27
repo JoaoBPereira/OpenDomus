@@ -1,16 +1,14 @@
 <script setup lang="ts">
-  import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue';
+  import { computed, inject } from 'vue';
 
   import { ramp, rgb } from '../../colors';
-  import { getLatestTagValueFloat } from '../../services/api';
+  import { liveTags, recentFloat } from '../../composables/liveData';
   import { openChartKey } from '../../composables/useOpenChart';
   import { TAG_PC_CPU_LOAD, TAG_PC_CPU_TEMP, TAG_PC_GPU_LOAD, TAG_PC_GPU_TEMP } from '../../constants/tagIds';
+  import { EMPTY } from '../../utils';
 
   const openChart = inject(openChartKey)!;
 
-  const EMPTY = '\u2014';
-  // Readings older than this are treated as the PC being off.
-  const MAX_READING_AGE = 5 * 60 * 1000;
   const TEMP_MIN = 20;
   const TEMP_MAX = 100;
 
@@ -33,22 +31,8 @@
     { name: 'GPU', loadTag: TAG_PC_GPU_LOAD, tempTag: TAG_PC_GPU_TEMP },
   ];
 
-  const readings = ref<Record<string, number | undefined>>({});
-
-  let intervalId: number | undefined;
-
-  const fetchData = async () => {
-    const tags = chips.flatMap((chip) => [chip.loadTag, chip.tempTag]);
-    const results = await Promise.allSettled(tags.map((tag) => getLatestTagValueFloat(tag)));
-
-    const next: Record<string, number | undefined> = {};
-    results.forEach((result, index) => {
-      if (result.status !== 'fulfilled' || !result.value) return;
-      const time = Date.parse(result.value.timestamp ?? result.value.time);
-      if (Date.now() - time < MAX_READING_AGE) next[tags[index]] = Number(result.value.value);
-    });
-    readings.value = next;
-  };
+  // No recent reading means the PC is off.
+  const readingOf = (tag: number) => (liveTags.failed.value ? undefined : recentFloat(tag)?.value);
 
   // ── Colours ───────────────────────────────────────────────────────────
   const tempColor = (value: number) => rgb(ramp(value, TEMP_STOPS, [TEAL, AMBER, RED]));
@@ -64,8 +48,8 @@
 
   const rows = computed(() =>
     chips.map((chip) => {
-      const load = readings.value[chip.loadTag];
-      const temp = readings.value[chip.tempTag];
+      const load = readingOf(chip.loadTag);
+      const temp = readingOf(chip.tempTag);
 
       return {
         ...chip,
@@ -81,18 +65,7 @@
     }),
   );
 
-  const offline = computed(() => Object.keys(readings.value).length === 0);
-
-  onMounted(() => {
-    void fetchData();
-    intervalId = window.setInterval(fetchData, 10000);
-  });
-
-  onBeforeUnmount(() => {
-    if (intervalId) {
-      clearInterval(intervalId);
-    }
-  });
+  const offline = computed(() => rows.value.every((row) => row.load === undefined && row.temp === undefined));
 </script>
 
 <template>
@@ -153,11 +126,6 @@
 </template>
 
 <style lang="scss" scoped>
-  $card-bg: #101013;
-  $track: #1f2027;
-  $text: #f4f4f8;
-  $muted: #8c93a6;
-
   // ── Card ──────────────────────────────────────────────────────────────
   .pcCard {
     display: flex;

@@ -1,66 +1,35 @@
 <script setup lang="ts">
-  import { computed, inject, onBeforeUnmount, onMounted, ref, type Ref } from 'vue';
+  import { computed, inject, ref } from 'vue';
 
-  import { getLatestFloat, type FloatTimeValue } from '../../utils';
+  import { latestFloat, liveTags } from '../../composables/liveData';
+  import { EMPTY } from '../../utils';
   import StateHistory from '../ui/StateHistory.vue';
   import { openChartKey } from '../../composables/useOpenChart';
-  import { formatDelta, loadTemperature, temperatureTone, type TemperatureReading } from '../temperature/temperatureData';
+  import { formatDelta, temperatureTone, type TemperatureReading } from '../temperature/temperatureData';
   import { TAG_BOILER_DELTA, TAG_BOILER_EXHAUST, TAG_BOILER_HIGH_LIMIT, TAG_BOILER_IMPULSION, TAG_BOILER_RETURN, TAG_BOILER_STATE, TAG_BOILER_WATER_TEMP } from '../../constants/tagIds';
+
+  // The water temperature
+  const props = defineProps<{ reading?: TemperatureReading }>();
 
   const openChart = inject(openChartKey)!;
 
-  const EMPTY = '\u2014';
   const SCALE_MIN = 20;
   const SCALE_MAX = 70;
 
-  const tempWater = ref<TemperatureReading>();
-  const state = ref<FloatTimeValue>();
-  const highLimitTemperature = ref<FloatTimeValue>();
-  const deltaTemperature = ref<FloatTimeValue>();
-  const impulsionTemperature = ref<FloatTimeValue>();
-  const returnTemperature = ref<FloatTimeValue>();
-  const exhaustTemperature = ref<FloatTimeValue>();
+  const offline = liveTags.failed;
+  const state = computed(() => latestFloat(TAG_BOILER_STATE));
+  const highLimitTemperature = computed(() => latestFloat(TAG_BOILER_HIGH_LIMIT));
+  const deltaTemperature = computed(() => latestFloat(TAG_BOILER_DELTA));
+  const impulsionTemperature = computed(() => latestFloat(TAG_BOILER_IMPULSION));
+  const returnTemperature = computed(() => latestFloat(TAG_BOILER_RETURN));
+  const exhaustTemperature = computed(() => latestFloat(TAG_BOILER_EXHAUST));
 
-  let intervalId: number | undefined;
+  const water = computed(() => props.reading?.value);
 
-  // Each reading fails on its own and keeps its last value.
-  const loadFloat = async (target: Ref<FloatTimeValue | undefined>, tagId: string) => {
-    try {
-      target.value = await getLatestFloat(tagId);
-    } catch (error) {
-      console.error(`Error loading the boiler tag ${tagId}:`, error);
-    }
-  };
-
-  const fetchData = async () => {
-    await Promise.all([
-      loadTemperature(TAG_BOILER_WATER_TEMP, Date.now()).then((reading) => (tempWater.value = reading)),
-      loadFloat(state, TAG_BOILER_STATE),
-      loadFloat(deltaTemperature, TAG_BOILER_DELTA),
-      loadFloat(highLimitTemperature, TAG_BOILER_HIGH_LIMIT),
-      loadFloat(impulsionTemperature, TAG_BOILER_IMPULSION),
-      loadFloat(returnTemperature, TAG_BOILER_RETURN),
-      loadFloat(exhaustTemperature, TAG_BOILER_EXHAUST),
-    ]);
-  };
-
-  onMounted(() => {
-    void fetchData();
-    intervalId = window.setInterval(fetchData, 60000);
-  });
-
-  onBeforeUnmount(() => {
-    if (intervalId) {
-      clearInterval(intervalId);
-    }
-  });
-
-  const water = computed(() => (tempWater.value?.error ? undefined : tempWater.value?.value));
-
-  const waterDelta = computed(() => formatDelta(tempWater.value?.delta));
+  const waterDelta = computed(() => formatDelta(props.reading?.delta));
 
   const waterTrend = computed(() => {
-    const change = tempWater.value?.delta ?? 0;
+    const change = props.reading?.delta ?? 0;
     return { warming: change > 0, cooling: change < 0 };
   });
 
@@ -102,7 +71,7 @@
     }
   }
 
-  const boilerState = computed(() => describeState(state.value?.value));
+  const boilerState = computed(() => (offline.value ? { status: 'unknown', label: 'Offline' } : describeState(state.value?.value)));
 
   const historyOpen = ref(false);
   const describeHistory = (value: number) => ({ title: `Boiler \u2192 ${describeState(value).label}`, subtitle: `State ${value}` });
@@ -140,7 +109,7 @@
 </script>
 
 <template>
-  <div class="boiler">
+  <div class="boiler" :class="{ staleCard: offline }">
     <div class="exhaust">
       <span class="chimney" />
       <button type="button" class="reading" @click="openChart(TAG_BOILER_EXHAUST, 'Boiler Exhaust', 0, 300)">
@@ -214,8 +183,6 @@
 </template>
 
 <style lang="scss" scoped>
-  $card-bg: #101013;
-  $text: #f4f4f8;
   $muted: #a8b2c6;
   $warm: #e2ac69;
   $cool: #8fa6f0;

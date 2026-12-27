@@ -32,7 +32,6 @@
 
 <style lang="scss" scoped>
   $tank-bg: #28282c;
-  $text: #f4f4f8;
   $muted: #a8b2c6;
   $warm: #e2ac69;
   $cool: #a0b8ec;

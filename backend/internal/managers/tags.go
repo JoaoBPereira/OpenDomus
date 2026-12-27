@@ -61,14 +61,19 @@ func (manager *TagsManager) readTags(ctx context.Context, where string, args ...
         SELECT time, latitude, longitude, accuracy, altitude, speed FROM tagvaluelocation WHERE tag_id = t.id ORDER BY time DESC LIMIT 1
       ) l ON t.value_type = 'tagvaluelocation'
     ` + where
-	rows, err := manager.db.Query(ctx, query, args...)
-	if err != nil {
+	var rows []struct {
+		tagRow
+		lastValueRow
+	}
+	if err := manager.db.QueryInto(ctx, &rows, query, args...); err != nil {
 		return nil, err
 	}
 	tags := make([]*models.Tag, 0, len(rows))
 	for _, row := range rows {
-		tag := parseTagRow(row)
-		parseLastValueRow(tag, row)
+		tag := row.tag()
+		if value := row.lastValue(tag); value != nil {
+			tag.SetLatestValue(value)
+		}
 		tags = append(tags, tag)
 	}
 	return tags, nil
@@ -151,76 +156,88 @@ func (manager *TagsManager) Stop() {
 	manager.tags = []*models.Tag{}
 }
 
-// parseTagRow builds a Tag from a row of the tag table. A NULL column is the zero value.
-func parseTagRow(row map[string]any) *models.Tag {
-	id, _ := row["id"].(int32) // pgx returns a Postgres integer (int4) as int32
-	deviceID, _ := row["device_id"].(int32)
-	periodicityCount, _ := row["periodicity_count"].(int32)
-	expiresIn, _ := row["expires_in"].(int32)
-	tag := &models.Tag{
-		ID:               int(id),
-		Name:             parse.String(row["name"]),
-		Type:             parse.String(row["type"]),
-		ValueType:        parse.String(row["value_type"]),
-		ValueStorage:     parse.String(row["value_storage"]),
-		Config:           parse.String(row["config"]),
-		DeviceID:         int(deviceID),
-		PeriodicityCount: int(periodicityCount),
-		ExpiresIn:        int(expiresIn),
-		DisplayIn:        []string{},
-		// only present in ReadTagsFromDB (LEFT JOIN with the device table)
-		DeviceName:        parse.String(row["device_name"]),
-		DevicePeriodicity: parse.String(row["device_periodicity"]),
-	}
-	tag.Enabled, _ = row["enabled"].(bool)
+// tagRow is a row of the tag table; the nullable columns are pointers
+type tagRow struct {
+	ID               int      `db:"id"`
+	Name             string   `db:"name"`
+	Type             *string  `db:"type"`
+	ValueType        *string  `db:"value_type"`
+	ValueStorage     *string  `db:"value_storage"`
+	Config           *string  `db:"config"`
+	DeviceID         *int     `db:"device_id"`
+	PeriodicityCount *int     `db:"periodicity_count"`
+	ExpiresIn        *int     `db:"expires_in"`
+	Enabled          *bool    `db:"enabled"`
+	DisplayIn        []string `db:"display_in"`
 
-	// pgx returns a Postgres array (character varying[]) as []any
-	displayIn, _ := row["display_in"].([]any)
-	for _, item := range displayIn {
-		if text, isString := item.(string); isString {
-			tag.DisplayIn = append(tag.DisplayIn, text)
-		}
+	// only in ReadTagsFromDB (LEFT JOIN with the device table)
+	DeviceName        *string `db:"device_name"`
+	DevicePeriodicity *string `db:"device_periodicity"`
+}
+
+// tag builds the Tag. A NULL column is the zero value.
+func (row *tagRow) tag() *models.Tag {
+	tag := &models.Tag{
+		ID:                row.ID,
+		Name:              row.Name,
+		Type:              orZero(row.Type),
+		ValueType:         orZero(row.ValueType),
+		ValueStorage:      orZero(row.ValueStorage),
+		Config:            orZero(row.Config),
+		DeviceID:          orZero(row.DeviceID),
+		PeriodicityCount:  orZero(row.PeriodicityCount),
+		ExpiresIn:         orZero(row.ExpiresIn),
+		Enabled:           orZero(row.Enabled),
+		DisplayIn:         row.DisplayIn,
+		DeviceName:        orZero(row.DeviceName),
+		DevicePeriodicity: orZero(row.DevicePeriodicity),
 	}
+	tag.DisplayIn = displayInOrEmpty(tag)
 	return tag
 }
 
-// parseLastValueRow sets the last value of the tag from the float_*, bool_* and loc_* columns of the Start query
-func parseLastValueRow(tag *models.Tag, row map[string]any) {
-	switch tag.ValueType {
-	case models.ValueTypeFloat:
-		if at, found := row["float_time"].(time.Time); found {
-			value, _ := row["float_value"].(float64)
-			tag.SetLatestValue(models.NewTagValueFloat(tag.ID, at, value))
-		}
-	case models.ValueTypeBoolean:
-		if at, found := row["bool_time"].(time.Time); found {
-			value, _ := row["bool_value"].(bool)
-			tag.SetLatestValue(models.NewTagValueBoolean(tag.ID, at, value))
-		}
-	case models.ValueTypeLocation:
-		if at, found := row["loc_time"].(time.Time); found {
-			latitude, _ := row["latitude"].(float64)
-			longitude, _ := row["longitude"].(float64)
-			tag.SetLatestValue(&models.TagValueLocation{
-				TagID:     tag.ID,
-				Latitude:  latitude,
-				Longitude: longitude,
-				Accuracy:  floatOrNil(row["accuracy"]),
-				Altitude:  floatOrNil(row["altitude"]),
-				Speed:     floatOrNil(row["speed"]),
-				Time:      at,
-			})
-		}
+func orZero[T any](pointer *T) T {
+	if pointer == nil {
+		var zero T
+		return zero
 	}
+	return *pointer
 }
 
-// floatOrNil keeps a NULL double precision column as nil (accuracy, altitude and speed are optional)
-func floatOrNil(value any) *float64 {
-	number, found := value.(float64)
-	if !found {
-		return nil
+// lastValueRow is the newest value of a tag, in the columns of its value type (see readTags); the
+// others are NULL
+type lastValueRow struct {
+	FloatTime  *time.Time `db:"float_time"`
+	FloatValue *float64   `db:"float_value"`
+	BoolTime   *time.Time `db:"bool_time"`
+	BoolValue  *bool      `db:"bool_value"`
+	LocTime    *time.Time `db:"loc_time"`
+	Latitude   *float64   `db:"latitude"`
+	Longitude  *float64   `db:"longitude"`
+	Accuracy   *float64   `db:"accuracy"`
+	Altitude   *float64   `db:"altitude"`
+	Speed      *float64   `db:"speed"`
+}
+
+// lastValue builds the value of the tag, or nil when it never had one
+func (row *lastValueRow) lastValue(tag *models.Tag) models.TagValue {
+	switch {
+	case row.FloatTime != nil:
+		return models.NewTagValueFloat(tag.ID, *row.FloatTime, orZero(row.FloatValue))
+	case row.BoolTime != nil:
+		return models.NewTagValueBoolean(tag.ID, *row.BoolTime, orZero(row.BoolValue))
+	case row.LocTime != nil:
+		return &models.TagValueLocation{
+			TagID:     tag.ID,
+			Latitude:  orZero(row.Latitude),
+			Longitude: orZero(row.Longitude),
+			Accuracy:  row.Accuracy,
+			Altitude:  row.Altitude,
+			Speed:     row.Speed,
+			Time:      *row.LocTime,
+		}
 	}
-	return &number
+	return nil
 }
 
 // OnTagValue sets the function told about every float and boolean value; call it before Start
@@ -306,7 +323,8 @@ const tagColumns = "name, type, value_type, value_storage, config, device_id, pe
 // CreateTagInDB saves a new tag and puts it in use
 func (manager *TagsManager) CreateTagInDB(ctx context.Context, tag *models.Tag) (*models.Tag, error) {
 	query := "INSERT INTO public.tag (" + tagColumns + ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *"
-	rows, err := manager.db.Query(ctx, query, tag.Name, tag.Type, tag.ValueType, tag.ValueStorage, tag.Config, deviceIDOrNull(tag), tag.PeriodicityCount, tag.ExpiresIn, tag.Enabled, displayInOrEmpty(tag))
+	var rows []tagRow
+	err := manager.db.QueryInto(ctx, &rows, query, tag.Name, tag.Type, tag.ValueType, tag.ValueStorage, tag.Config, deviceIDOrNull(tag), tag.PeriodicityCount, tag.ExpiresIn, tag.Enabled, displayInOrEmpty(tag))
 	if err != nil {
 		return nil, unknownDevice(err, tag)
 	}
@@ -315,13 +333,14 @@ func (manager *TagsManager) CreateTagInDB(ctx context.Context, tag *models.Tag) 
 
 // ReadTagsFromDB returns every tag, also the disabled ones, with the name and periodicity of its device
 func (manager *TagsManager) ReadTagsFromDB(ctx context.Context) ([]*models.Tag, error) {
-	rows, err := manager.db.Query(ctx, "SELECT t.*, d.name AS device_name, d.periodicity AS device_periodicity FROM public.tag t LEFT JOIN public.device d ON d.id = t.device_id ORDER BY t.id")
+	var rows []tagRow
+	err := manager.db.QueryInto(ctx, &rows, "SELECT t.*, d.name AS device_name, d.periodicity AS device_periodicity FROM public.tag t LEFT JOIN public.device d ON d.id = t.device_id ORDER BY t.id")
 	if err != nil {
 		return nil, err
 	}
 	tags := make([]*models.Tag, 0, len(rows))
 	for _, row := range rows {
-		tags = append(tags, parseTagRow(row))
+		tags = append(tags, row.tag())
 	}
 	return tags, nil
 }
@@ -331,7 +350,8 @@ func (manager *TagsManager) UpdateTagInDB(ctx context.Context, id int, tag *mode
 	query := `UPDATE public.tag
 		SET name = $1, type = $2, value_type = $3, value_storage = $4, config = $5, device_id = $6, periodicity_count = $7, expires_in = $8, enabled = $9, display_in = $10
 		WHERE id = $11 RETURNING *`
-	rows, err := manager.db.Query(ctx, query, tag.Name, tag.Type, tag.ValueType, tag.ValueStorage, tag.Config, deviceIDOrNull(tag), tag.PeriodicityCount, tag.ExpiresIn, tag.Enabled, displayInOrEmpty(tag), id)
+	var rows []tagRow
+	err := manager.db.QueryInto(ctx, &rows, query, tag.Name, tag.Type, tag.ValueType, tag.ValueStorage, tag.Config, deviceIDOrNull(tag), tag.PeriodicityCount, tag.ExpiresIn, tag.Enabled, displayInOrEmpty(tag), id)
 	if err != nil {
 		return nil, unknownDevice(err, tag)
 	}
@@ -342,8 +362,8 @@ func (manager *TagsManager) UpdateTagInDB(ctx context.Context, id int, tag *mode
 }
 
 // saved puts a row that was just written in use and returns it as a tag
-func (manager *TagsManager) saved(ctx context.Context, row map[string]any) *models.Tag {
-	tag := parseTagRow(row)
+func (manager *TagsManager) saved(ctx context.Context, row tagRow) *models.Tag {
+	tag := row.tag()
 	manager.reloadTag(context.WithoutCancel(ctx), tag.ID) // even when the client is gone
 	return tag
 }
@@ -470,35 +490,42 @@ func (manager *TagsManager) recordLocation(ctx context.Context, tag *models.Tag,
 	insert := `INSERT INTO public.tagvaluelocation (tag_id, latitude, longitude, accuracy, altitude, speed, time) VALUES ($1, $2, $3, $4, $5, $6, $7)`
 	args := []any{tag.ID, location.Latitude, location.Longitude, location.Accuracy, location.Altitude, location.Speed, at}
 
-	switch tag.ValueStorage {
-	case models.StorageInsert:
-		// the table has no unique constraint on (tag_id, time), so duplicates are checked here
-		existing, err := manager.db.Query(ctx, "SELECT 1 FROM public.tagvaluelocation WHERE tag_id = $1 AND time = $2 LIMIT 1", tag.ID, at)
-		if err != nil {
-			return fmt.Errorf("tag %s: storing location: %w", tag.Name, err)
+	if tag.ValueStorage != models.StorageInsert && tag.ValueStorage != models.StorageUpdate {
+		return fmt.Errorf("tag %s: storing the location: %w", tag.Name, unknownStorage(tag))
+	}
+	stored := true
+	err := manager.db.InTx(ctx, postgres.QueryTimeout, func(ctx context.Context, tx pgx.Tx) error {
+		// The table has no unique constraint on (tag_id, time), so the locations of a tag are written
+		// one at a time: this lock is held until the end of the transaction
+		if _, err := tx.Exec(ctx, "SELECT 1 FROM public.tag WHERE id = $1 FOR NO KEY UPDATE", tag.ID); err != nil {
+			return err
 		}
-		if len(existing) > 0 {
-			slog.Info("location already stored, skipped", "tag", tag.Name, "time", at)
-			return nil
-		}
-		if _, err := manager.db.Exec(ctx, insert, args...); err != nil {
-			return fmt.Errorf("tag %s: storing location: %w", tag.Name, err)
-		}
-		slog.Info("location inserted", "tag", tag.Name, "time", at)
-	case models.StorageUpdate:
-		updated, err := manager.db.Exec(ctx, `UPDATE public.tagvaluelocation SET latitude = $2, longitude = $3, accuracy = $4, altitude = $5, speed = $6, time = $7
-			WHERE id = (SELECT id FROM public.tagvaluelocation WHERE tag_id = $1 ORDER BY time DESC NULLS LAST LIMIT 1)`, args...)
-		if err != nil {
-			return fmt.Errorf("tag %s: storing location: %w", tag.Name, err)
-		}
-		if updated == 0 {
-			if _, err := manager.db.Exec(ctx, insert, args...); err != nil {
-				return fmt.Errorf("tag %s: storing location: %w", tag.Name, err)
+		if tag.ValueStorage == models.StorageUpdate {
+			updated, err := tx.Exec(ctx, `UPDATE public.tagvaluelocation SET latitude = $2, longitude = $3, accuracy = $4, altitude = $5, speed = $6, time = $7
+				WHERE id = (SELECT id FROM public.tagvaluelocation WHERE tag_id = $1 ORDER BY time DESC NULLS LAST LIMIT 1)`, args...)
+			if err != nil || updated.RowsAffected() > 0 {
+				return err
+			}
+		} else {
+			var exists bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM public.tagvaluelocation WHERE tag_id = $1 AND time = $2)", tag.ID, at).Scan(&exists); err != nil {
+				return err
+			}
+			if exists {
+				stored = false
+				return nil
 			}
 		}
-		slog.Info("location updated", "tag", tag.Name, "time", at)
-	default:
-		return fmt.Errorf("tag %s: storing the location: %w", tag.Name, unknownStorage(tag))
+		_, err := tx.Exec(ctx, insert, args...)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("tag %s: storing location: %w", tag.Name, err)
+	}
+	if stored {
+		slog.Info("location stored", "tag", tag.Name, "time", at)
+	} else {
+		slog.Info("location already stored, skipped", "tag", tag.Name, "time", at)
 	}
 	return nil
 }

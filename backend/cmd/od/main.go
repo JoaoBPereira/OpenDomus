@@ -12,6 +12,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -29,8 +30,19 @@ func main() {
 	debug := flag.Bool("debug", false, "keep tag values in memory only (no tag value or log writes)")
 	flag.Parse()
 
-	godotenv.Load("../.env") // the .env sits in the repo root, shared with the other services
+	envErr := godotenv.Load("../.env") // the .env sits in the repo root, shared with the other services
 	logger.Setup()
+	var fileError *fs.PathError
+	switch {
+	case envErr == nil || errors.Is(envErr, fs.ErrNotExist): // Docker sets the variables itself
+	case errors.As(envErr, &fileError):
+		slog.Error("reading ../.env failed", "err", envErr)
+		os.Exit(1)
+	default:
+		// without the error, which quotes the file and the passwords in it
+		slog.Error("../.env has a syntax error: look for a quote that is not closed or a line without NAME=value")
+		os.Exit(1)
+	}
 
 	cfg, err := config.Load()
 	if err != nil {

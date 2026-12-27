@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"time"
 
 	"od/internal/models"
 )
@@ -26,10 +27,11 @@ type shellyEmeterConfig struct {
 	Type  string      `json:"type"` // power | total
 }
 
-// shellyMeter is one entry of the meters / emeters arrays of the Gen1 status answer
+// shellyMeter is one entry of the meters / emeters arrays of the Gen1 status answer; nil is a value
+// the device did not send
 type shellyMeter struct {
-	Power float64 `json:"power"`
-	Total float64 `json:"total"`
+	Power *float64 `json:"power"`
+	Total *float64 `json:"total"`
 }
 
 func parseShellyTagConfig(tag *models.Tag) (shellyTagConfig, error) {
@@ -44,13 +46,53 @@ func meterValue(meters []shellyMeter, config *shellyEmeterConfig) (float64, bool
 	if err != nil || index < 0 || index >= len(meters) {
 		return 0, false
 	}
+	return powerOrTotal(config, meters[index].Power, meters[index].Total)
+}
+
+// powerOrTotal picks the value the config asks for; false when the device did not send it
+func powerOrTotal(config *shellyEmeterConfig, power *float64, total *float64) (float64, bool) {
 	switch config.Type {
 	case "power":
-		return meters[index].Power, true
+		return meterReading(power)
 	case "total":
-		return meters[index].Total, true
+		return totalReading(total)
 	}
 	return 0, false
+}
+
+func meterReading(value *float64) (float64, bool) {
+	if value == nil {
+		return 0, false
+	}
+	return *value, true
+}
+
+// totalReading leaves out a total of 0: it is a glitch, not a reset, and the next total would count
+// as energy used
+func totalReading(value *float64) (float64, bool) {
+	total, found := meterReading(value)
+	return total, found && total != 0
+}
+
+// recordMeters stores the tags with an Emeter config; read finds the value the config points at
+func (p *poller) recordMeters(ctx context.Context, read func(config *shellyEmeterConfig) (float64, bool)) {
+	now := time.Now()
+	for _, tag := range p.tags {
+		if tag.Config == "" {
+			continue
+		}
+		config, err := parseShellyTagConfig(tag)
+		if err != nil {
+			slog.Error("shelly: invalid tag config", "tag", tag.ID, "err", err)
+			continue
+		}
+		if config.Emeter == nil {
+			continue
+		}
+		if value, found := read(config.Emeter); found {
+			p.record(ctx, tag, value, now)
+		}
+	}
 }
 
 // relayAnswer is the answer of the Gen1 /relay/0 endpoint
@@ -64,11 +106,6 @@ var errRelayStatusUnknown = errors.New("relay status unknown")
 type shellyPlug struct {
 	models.DeviceFields
 	poller
-}
-
-// Stop ends the polling
-func (device *shellyPlug) Stop() {
-	device.stop()
 }
 
 // RelayOn implements models.PowerDevice

@@ -10,13 +10,20 @@ the Vite configuration. Put default styles directly in each class and nest
 `@include mobile { ... }` inside it for mobile overrides. The mobile breakpoint
 includes widths up to 600px; wider screens use the default styles.
 
+## Live data
+
+One request every 10 seconds (`composables/liveData.ts`) brings the latest value of every
+tag, and all the cards read from it. When it fails, the gate, boiler and car turn grey and
+say Offline, and the other cards show a dash or their own message. Times and days are those
+of Lisbon, wherever the browser is.
+
 ## House temperature floor plans
 
 The temperature section shows both floor plans, the Outside card, the boiler, and
 the hot-water tank in a single row on desktop. On mobile the floors stack, then
 Outside and hot water share a row, then the boiler gets its own row. Rooms are
-clickable and show their temperature and change over the last hour. Data
-refreshes every minute.
+clickable and show their temperature and change over the last hour. The
+temperatures refresh every 10 seconds and the changes every minute.
 The hourly baseline is the closest historical reading to one hour ago, within
 15 minutes; missing history or a latest reading older than 15 minutes shows a
 dash instead of an estimated trend. History request failures are shown separately.
@@ -46,7 +53,7 @@ hour's minimum, average and peak, how the current reading compares with that
 average, and the energy used over the hour in kWh. Below are 60 bars, one per
 minute, with a dashed line at the hour's average; the rightmost bar is the
 latest reading. Colours follow the load: teal up to 600 W, blending to amber at
-1.2 kW and orange-red at 2 kW and above. Data refreshes every 30 seconds, and
+1.2 kW and orange-red at 2 kW and above. The bars refresh every 30 seconds, and
 clicking a bar opens the per-device breakdown for that minute.
 
 The Devices panel lists each device drawing more than 5 W (readings from the
@@ -81,7 +88,8 @@ Night hours (21:00–06:00) have a faint blue background, and clear or partly
 cloudy nights show a moon. The bottom row has ten daily tiles with the high on
 top, the low below and a vertical range bar on a scale shared across all ten
 days; today's tile is outlined. Hovering an hour or day shows rain chance and
-wind. The forecast (IPMA) refreshes hourly. The card fills the height of
+wind. The forecast (IPMA) refreshes hourly; after a failure the last one stays on
+screen and is tried again every minute. The card fills the height of
 `.weatherContainer` in `MainView.vue` (20vh by default) and everything inside
 scales with it, so changing that one height resizes the whole card.
 
@@ -124,7 +132,7 @@ in the car dialog; without it the map shows only the latest position.
 npm install
 npm run dev      # dev server on http://localhost:3007, reachable from the LAN
 npm start        # dev server on http://localhost:3000
-npm run build    # production build in dist/ (bundle report in dist/stats.html)
+npm run build    # production build in dist/ (bundle report in stats.html)
 npm run preview  # serve the production build locally
 npm run lint     # ESLint
 npm run type-check

@@ -14,7 +14,7 @@ export default defineConfig(({ command }) => ({
     vue(),
     checker({ vueTsc: true }),
     // add visualizer only for build to avoid dev overhead
-    ...(command === 'build' ? [visualizer({ filename: './dist/stats.html', open: false })] : [])
+    ...(command === 'build' ? [visualizer({ filename: './stats.html', open: false })] : [])
   ],
   resolve: {
     alias: {
@@ -36,26 +36,6 @@ export default defineConfig(({ command }) => ({
   },
   build: {
     target: 'es2020',
-    sourcemap: false,
-    rollupOptions: {
-      output: {
-        manualChunks(id: string) {
-          if (!id.includes('node_modules')) return;
-
-          // extract the package name from node_modules path
-          const parts = id.split('node_modules/')[1].split('/');
-          let pkg = parts[0];
-          // scoped packages have the form @scope/name
-          if (pkg && pkg.startsWith('@') && parts.length > 1) pkg = `${pkg}/${parts[1]}`;
-
-          // vue runtime packages
-          if (pkg === 'vue' || pkg === 'vue-router') return 'vue-vendor';
-          if (pkg === 'echarts' || pkg === 'vue-echarts') return 'charts-vendor';
-
-          // All other packages go into `vendor` to avoid cross-import splitting
-          return 'vendor';
-        }
-      }
-    }
+    sourcemap: false
   }
 }))

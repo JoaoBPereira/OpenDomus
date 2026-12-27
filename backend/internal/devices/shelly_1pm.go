@@ -2,7 +2,6 @@ package devices
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"time"
 
@@ -12,7 +11,7 @@ import (
 type shelly1PMStatus struct {
 	Meters         []shellyMeter `json:"meters"`
 	ExtTemperature map[string]struct {
-		TC float64 `json:"tC"`
+		TC *float64 `json:"tC"`
 	} `json:"ext_temperature"`
 }
 
@@ -32,44 +31,27 @@ func NewShelly1PM(deps Deps, fields models.DeviceFields) (*Shelly1PM, error) {
 	return device, nil
 }
 
-// Stop ends the reading
-func (device *Shelly1PM) Stop() {
-	device.stop()
-}
-
 func (device *Shelly1PM) poll(ctx context.Context) {
-	body, _, err := device.deps.HTTP.Get(ctx, "http://"+device.URL+"/status")
-	if err != nil {
-		slog.Error("shelly 1pm: status request failed", "device", device.Name, "host", device.URL, "err", err)
-		return
-	}
-	slog.Debug("shelly 1pm: status", "device", device.Name, "host", device.URL, "body", string(body))
-
 	var status shelly1PMStatus
-	if err := json.Unmarshal(body, &status); err != nil {
-		slog.Error("shelly 1pm: invalid status answer", "device", device.Name, "host", device.URL, "err", err)
+	if !device.readJSON(ctx, device.Fields(), "/status", &status) {
 		return
 	}
+	device.recordMeters(ctx, func(config *shellyEmeterConfig) (float64, bool) { return meterValue(status.Meters, config) })
 
 	now := time.Now()
 	for _, tag := range device.tags {
-		config, err := parseShellyTagConfig(tag)
-		if err != nil {
-			slog.Error("shelly 1pm: invalid tag config", "tag", tag.ID, "err", err)
+		if tag.Type != "temperature" {
 			continue
 		}
-		switch {
-		case (tag.Type == "currentPower" || tag.Type == "totalPower") && config.Emeter != nil:
-			if value, found := meterValue(status.Meters, config.Emeter); found {
-				device.record(ctx, tag, value, now)
-			}
-		case tag.Type == "temperature" && config.Temperature != nil:
-			sensor, found := status.ExtTemperature[config.Temperature.Index.String()]
-			if !found {
-				slog.Error("shelly 1pm: no external temperature sensor with that index", "host", device.URL, "index", config.Temperature.Index.String())
-				continue
-			}
-			device.record(ctx, tag, sensor.TC, now)
+		config, err := parseShellyTagConfig(tag)
+		if err != nil || config.Temperature == nil {
+			continue // recordMeters logged the invalid ones
 		}
+		sensor := status.ExtTemperature[config.Temperature.Index.String()]
+		if sensor.TC == nil {
+			slog.Error("shelly 1pm: no temperature from the sensor with that index", "host", device.URL, "index", config.Temperature.Index.String())
+			continue
+		}
+		device.record(ctx, tag, *sensor.TC, now)
 	}
 }

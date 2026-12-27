@@ -2,7 +2,7 @@ import { createApp } from 'vue';
 import App from './App.vue';
 
 import router from './router';
-import { registerECharts } from './plugins/echarts';
+import { onUnauthorized } from './services/api';
 import './index.css';
 
 declare const __APP_VERSION__: string;
@@ -37,9 +37,11 @@ void loadRuntimeConfig().then((runtimeConfig) => {
         `${location.protocol}//${location.hostname}:4000/`,
   };
 
-  const app = createApp(App);
+  onUnauthorized(() => {
+    if (router.currentRoute.value.path !== '/login') void router.push('/login');
+  });
 
-  registerECharts(app);
+  const app = createApp(App);
   app.use(router);
   app.mount('#app');
 });

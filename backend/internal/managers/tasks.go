@@ -41,14 +41,14 @@ func (manager *TasksManager) Start() error {
 	return nil
 }
 
-// Stop cancels the next cleanup
+// Stop ends the cleanups, also the one that is running
 func (manager *TasksManager) Stop() {
-	manager.job.Cancel()
+	manager.job.Stop()
 	manager.job = nil
 }
 
-func (manager *TasksManager) maintenance() {
-	ctx, cancel := context.WithTimeout(context.Background(), maintenanceTimeout)
+func (manager *TasksManager) maintenance(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, maintenanceTimeout)
 	defer cancel()
 	slog.Info("maintenance job started")
 	manager.cleanLogTable(ctx)

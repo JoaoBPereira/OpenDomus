@@ -44,11 +44,6 @@ func NewRenault(deps Deps, fields models.DeviceFields, client *renault.Client) (
 	return device, nil
 }
 
-// Stop ends the reading
-func (device *Renault) Stop() {
-	device.stop()
-}
-
 func (device *Renault) getVIN(ctx context.Context) (string, error) {
 	if device.vin != "" {
 		return device.vin, nil

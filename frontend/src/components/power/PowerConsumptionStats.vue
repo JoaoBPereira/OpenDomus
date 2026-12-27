@@ -1,16 +1,17 @@
 <script setup lang="ts">
-  import { onBeforeUnmount, onMounted, ref } from 'vue';
-  import { getTags, type Tag } from '../../services/api';
+  import { ref } from 'vue';
+  import { liveTags } from '../../composables/liveData';
+  import { usePolling } from '../../composables/usePolling';
+  import type { Tag } from '../../services/api';
+  import { dayKey, startOfDay } from '../../utils';
   import { TAG_ENERGY_TOTAL } from '../../constants/tagIds';
   import PowerConsumptionDaily from './PowerConsumptionDaily.vue';
-  import { ENERGY_REFRESH, getKwh, startOfMonth } from './powerEnergy';
+  import { ENERGY_REFRESH, firstOfMonth, getKwh } from './powerEnergy';
 
   const config = Config;
 
   const meters = ref<{ tag: Tag; scale: string }[]>([]);
   const homeMonthKwh = ref<number>();
-
-  let intervalId: number | undefined;
 
   // Tag configs arrive as JSON strings. undefined: not an energy meter, or a broken config.
   function scaleOf(tag: Tag) {
@@ -23,9 +24,10 @@
     }
   }
 
-  const fetchData = async () => {
+  usePolling(async () => {
     try {
-      const tags = await getTags();
+      if (!liveTags.data.value) await liveTags.refresh();
+      const tags = liveTags.data.value ?? [];
       meters.value = tags
         .filter((tag) => tag.displayIn.includes('PowerConsumptionStats'))
         .sort((a, b) => a.id - b.id)
@@ -36,18 +38,11 @@
 
       const homeTag = tags.find((tag) => tag.id === TAG_ENERGY_TOTAL);
       const scale = homeTag && scaleOf(homeTag);
-      if (scale) homeMonthKwh.value = await getKwh(TAG_ENERGY_TOTAL, scale, startOfMonth());
+      if (scale) homeMonthKwh.value = await getKwh(TAG_ENERGY_TOTAL, scale, startOfDay(firstOfMonth(dayKey(new Date()))));
     } catch (error) {
       console.error('Error loading the energy meters:', error);
     }
-  };
-
-  onMounted(() => {
-    void fetchData();
-    intervalId = window.setInterval(fetchData, ENERGY_REFRESH);
-  });
-
-  onBeforeUnmount(() => clearInterval(intervalId));
+  }, ENERGY_REFRESH);
 </script>
 
 <template>

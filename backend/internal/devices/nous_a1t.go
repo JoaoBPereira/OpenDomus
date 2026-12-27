@@ -15,8 +15,8 @@ import (
 type tasmotaStatus8 struct {
 	StatusSNS struct {
 		ENERGY *struct {
-			Power float64 `json:"Power"`
-			Total float64 `json:"Total"`
+			Power *float64 `json:"Power"`
+			Total *float64 `json:"Total"`
 		} `json:"ENERGY"`
 	} `json:"StatusSNS"`
 }
@@ -42,23 +42,10 @@ func NewNousA1T(deps Deps, fields models.DeviceFields) (*NousA1T, error) {
 	return device, nil
 }
 
-// Stop ends the reading
-func (device *NousA1T) Stop() {
-	device.stop()
-}
-
 func (device *NousA1T) poll(ctx context.Context) {
 	// Status 8 gives power, total energy and sensor data
-	body, _, err := device.deps.HTTP.Get(ctx, "http://"+device.URL+"/cm?cmnd=Status%208")
-	if err != nil {
-		slog.Error("nous a1t: status request failed", "device", device.Name, "host", device.URL, "err", err)
-		return
-	}
-	slog.Debug("nous a1t: status", "device", device.Name, "host", device.URL, "body", string(body))
-
 	var status tasmotaStatus8
-	if err := json.Unmarshal(body, &status); err != nil {
-		slog.Error("nous a1t: invalid status answer", "device", device.Name, "host", device.URL, "err", err)
+	if !device.readJSON(ctx, device.Fields(), "/cm?cmnd=Status%208", &status) {
 		return
 	}
 	energy := status.StatusSNS.ENERGY
@@ -71,9 +58,13 @@ func (device *NousA1T) poll(ctx context.Context) {
 	for _, tag := range device.tags {
 		switch tag.Type {
 		case "currentPower":
-			device.record(ctx, tag, energy.Power, now)
+			if power, found := meterReading(energy.Power); found {
+				device.record(ctx, tag, power, now)
+			}
 		case "totalPower":
-			device.record(ctx, tag, energy.Total, now)
+			if total, found := totalReading(energy.Total); found {
+				device.record(ctx, tag, total, now)
+			}
 		}
 	}
 }

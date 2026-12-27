@@ -5,6 +5,8 @@ package devices
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -47,15 +49,17 @@ func (p *poller) init(deps Deps, deviceID int) {
 // start polls on the periodicity cron expression, and once right away; an empty periodicity
 // means the device is not polled
 func (p *poller) start(periodicity string, poll func(ctx context.Context)) error {
-	if strings.TrimSpace(periodicity) == "" {
-		return nil
-	}
-	job, err := schedule.New(periodicity, func() {
+	run := func(ctx context.Context) {
 		p.runCount.Add(1)
-		ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
+		ctx, cancel := context.WithTimeout(ctx, runTimeout)
 		defer cancel()
 		poll(ctx)
-	})
+	}
+	if strings.TrimSpace(periodicity) == "" {
+		p.job = schedule.NewFunc(func(time.Time) time.Time { return time.Time{} }, run) // only on job.Run
+		return nil
+	}
+	job, err := schedule.New(periodicity, run)
 	if err != nil {
 		return err
 	}
@@ -64,14 +68,33 @@ func (p *poller) start(periodicity string, poll func(ctx context.Context)) error
 	return nil
 }
 
-func (p *poller) stop() {
-	p.job.Cancel()
-	p.job = nil
+// Stop ends the polling, also the run that is going
+func (p *poller) Stop() {
+	p.job.Stop()
+}
+
+// readJSON decodes the answer of the device to a GET of the path. A failure is logged and returns false.
+func (p *poller) readJSON(ctx context.Context, fields *models.DeviceFields, path string, target any) bool {
+	log := slog.With("device", fields.Name, "type", fields.Type, "host", fields.URL)
+	body, _, err := p.deps.HTTP.Get(ctx, "http://"+fields.URL+path)
+	if err != nil {
+		log.Error("status request failed", "err", err)
+		return false
+	}
+	log.Debug("status", "body", string(body))
+	if err := json.Unmarshal(body, target); err != nil {
+		log.Error("invalid status answer", "err", err)
+		return false
+	}
+	return true
 }
 
 // record hands the value to the TagStore, which keeps it as the last value of the tag and stores
 // it when this run is one that stores (see Tag.ShouldStore)
 func (p *poller) record(ctx context.Context, tag *models.Tag, value any, at time.Time) {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return // stopped: the tag may not be the one in use any more
+	}
 	store := tag.ShouldStore(int(p.runCount.Load()))
 	if err := p.deps.Tags.SaveTagValue(ctx, tag, value, at, store); err != nil {
 		slog.Error("saving tag value failed", "tag", tag.Name, "err", err)
