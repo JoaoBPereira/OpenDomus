@@ -20,10 +20,10 @@ type locationBody struct {
 }
 
 func (h *Handlers) registerLocation(mux *http.ServeMux) {
-	// POST /location/{apikey} receives the phone location from an Android app (GPSLogger, OwnTracks, HTTP Shortcuts).
+	// POST /location (key in the X-API-Key header) or /location/{apikey} receives the phone location from an Android app (GPSLogger, OwnTracks, HTTP Shortcuts).
 	// Body: { tid, lat, lon, acc?, alt?, speed?, timestamp? }
-	HandleFunc(mux, "POST /location/{apikey}", func(response http.ResponseWriter, request *http.Request) {
-		if request.PathValue("apikey") != h.Cfg.LocationPostAPIKey {
+	saveLocation := func(response http.ResponseWriter, request *http.Request) {
+		if !hasAPIKey(request, h.Cfg.LocationPostAPIKey) {
 			SendMessage(response, http.StatusUnauthorized, "Invalid API key")
 			return
 		}
@@ -44,12 +44,9 @@ func (h *Handlers) registerLocation(mux *http.ServeMux) {
 			return
 		}
 
-		timestamp := parse.String(body.Timestamp)
-		at := time.Now()
-		if timestamp != "" {
-			if parsed, err := parse.Date(timestamp); err == nil {
-				at = parsed
-			}
+		at, err := parse.Timestamp(body.Timestamp)
+		if err != nil || at.After(time.Now()) {
+			at = time.Now() // a location is better kept with the time it arrived than lost
 		}
 		tagID, _ := parse.Int(body.Tid)
 		accuracy, _ := parse.Float(body.Acc)
@@ -57,10 +54,12 @@ func (h *Handlers) registerLocation(mux *http.ServeMux) {
 		speed, _ := parse.Float(body.Speed)
 		location := models.NewTagValueLocation(tagID, latitude, longitude, accuracy, altitude, speed, at)
 
-		if err := h.Tags.SaveTagValueByTagID(request.Context(), tagID, location, timestamp); err != nil {
+		if err := h.Tags.SaveTagValueByTagID(request.Context(), tagID, location, at); err != nil {
 			SendError(response, err, "Tag not found.", "Error saving location")
 			return
 		}
 		SendJSON(response, http.StatusCreated, true)
-	})
+	}
+	HandleFunc(mux, "POST /location", saveLocation)
+	HandleFunc(mux, "POST /location/{apikey}", saveLocation)
 }

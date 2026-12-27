@@ -1,8 +1,9 @@
 <script setup lang="ts">
   import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue';
   import { openChartTimeSeriesKey } from '../../composables/useOpenChart';
-  import { PowerData } from '../../models';
-  import { getLatestTagValueFloat, getTags, Tag } from '../../services/api';
+  import type { PowerData } from '../../models';
+  import type { Tag, TagValueFloat } from '../../services/api';
+  import { getLatestTagValueFloat, getTags } from '../../services/api';
   import { TAG_POWER_TOTAL } from '../../constants/tagIds';
 
   // With `data` (the per-minute breakdown modal) it shows that data; otherwise it loads the live devices.
@@ -20,40 +21,40 @@
   // The largest bar fills this share of the track, leaving room for its value pill.
   const LARGEST_BAR_SHARE = 0.87;
 
-  const powerTags: Tag[] = [];
+  let powerTags: Tag[] = [];
+  const lastReadings = new Map<number, TagValueFloat>();
   const livePower = ref<PowerData[]>([]);
   const hiddenIcons = ref(new Set<number>());
 
   let intervalId: number | undefined;
 
   // ── Live data ─────────────────────────────────────────────────────────
-  const fetchInitialData = async () => {
-    const tags = await getTags();
-    powerTags.length = 0;
-    powerTags.push(...tags.filter((tag) => tag.displayIn.includes('PowerBarChartKHH')));
-    await fetchData();
-  };
-
   const fetchData = async () => {
-    const total = await getLatestTagValueFloat(TAG_POWER_TOTAL);
-    const devices: PowerData[] = [];
+    try {
+      // Loaded here so a failed first try is repeated by the next refresh.
+      if (!powerTags.length) powerTags = (await getTags()).filter((tag) => tag.displayIn.includes('PowerBarChartKHH'));
 
-    for (const tag of powerTags) {
-      const reading = await getLatestTagValueFloat(tag.id);
-      const time = new Date(reading.timestamp ?? reading.time).getTime();
-      if (reading.value > MIN_DEVICE_WATTS && Date.now() - time < MAX_READING_AGE) {
-        devices.push({ time, power: Math.round(reading.value), name: tag.name, percentage: 0, color: '', tagId: tag.id });
-      }
+      const [total, readings] = await Promise.all([getLatestTagValueFloat(TAG_POWER_TOTAL), Promise.allSettled(powerTags.map((tag) => getLatestTagValueFloat(tag.id)))]);
+
+      const devices = readings.flatMap((result, index): PowerData[] => {
+        const tag = powerTags[index];
+        // A device that fails to load keeps its last reading until that is too old.
+        if (result.status === 'fulfilled' && result.value) lastReadings.set(tag.id, result.value);
+        const reading = lastReadings.get(tag.id);
+        if (!reading) return [];
+        const age = Date.now() - new Date(reading.timestamp ?? reading.time).getTime();
+        return reading.value > MIN_DEVICE_WATTS && age < MAX_READING_AGE ? [{ power: Math.round(reading.value), name: tag.name, tagId: tag.id }] : [];
+      });
+
+      // Unknown is whatever the total measures beyond the known devices.
+      const known = devices.reduce((sum, device) => sum + device.power, 0);
+      const unknown = total ? Math.round(total.value - known) : 0;
+      if (unknown > 0) devices.push({ power: unknown, name: 'Unknown', tagId: UNKNOWN_TAG_ID });
+
+      livePower.value = devices;
+    } catch (error) {
+      console.error('Error loading the power of the devices:', error);
     }
-
-    // Unknown is whatever the total measures beyond the known devices.
-    const known = devices.reduce((sum, device) => sum + device.power, 0);
-    const unknown = Math.round(total.value - known);
-    if (unknown > 0) {
-      devices.push({ time: Date.parse(total.timestamp ?? total.time), power: unknown, name: 'Unknown', percentage: 0, color: '', tagId: UNKNOWN_TAG_ID });
-    }
-
-    livePower.value = devices;
   };
 
   // ── Rows ──────────────────────────────────────────────────────────────
@@ -88,10 +89,8 @@
 
   onMounted(() => {
     if (props.data) return;
-    fetchInitialData();
-    intervalId = window.setInterval(() => {
-      void fetchData();
-    }, 30000);
+    void fetchData();
+    intervalId = window.setInterval(fetchData, 30000);
   });
 
   onBeforeUnmount(() => {

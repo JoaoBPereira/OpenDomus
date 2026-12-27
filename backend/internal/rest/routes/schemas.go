@@ -2,21 +2,26 @@ package routes
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"od/internal/models"
+	"od/internal/schedule"
 )
 
 // Request body validation. Each Validate() returns the first problem found as the message for
 // the 400 response, or "" when the body is valid. Optional fields are pointers, so a missing
 // field can be told apart from an empty one.
 
+// LoginSchema is the body of POST /login
 type LoginSchema struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
 }
 
+// Validate returns the first problem, or ""
 func (schema *LoginSchema) Validate() string {
 	if message := checkString(&schema.Username, "username", true, 1, 64); message != "" {
 		return message
@@ -24,6 +29,7 @@ func (schema *LoginSchema) Validate() string {
 	return checkString(&schema.Password, "password", true, 1, 128)
 }
 
+// DeviceSchema is a device as sent by the back office
 type DeviceSchema struct {
 	Type        *string `json:"type"`
 	URL         *string `json:"url"`
@@ -33,41 +39,37 @@ type DeviceSchema struct {
 	Config      *string `json:"config"`
 }
 
-type DeviceCreateSchema struct {
+// DeviceBody is the body of POST and PUT /devices
+type DeviceBody struct {
 	Device *DeviceSchema `json:"device"`
 }
 
-func (schema *DeviceCreateSchema) Validate() string {
-	if schema.Device == nil {
+// Validate returns the first problem, or ""
+func (body *DeviceBody) Validate() string {
+	if body.Device == nil {
 		return "device: Invalid input: expected object, received undefined"
 	}
-	return schema.Device.validate(true)
+	return body.Device.validate()
 }
 
-type DeviceUpdateSchema struct {
-	Device *DeviceSchema `json:"device"`
-}
-
-func (schema *DeviceUpdateSchema) Validate() string {
-	if schema.Device == nil {
-		return "device: Invalid input: expected object, received undefined"
-	}
-	return schema.Device.validate(false)
-}
-
-// validate checks the fields; type and name are required when creating a device
-func (device *DeviceSchema) validate(isCreate bool) string {
-	if message := checkString(device.Type, "type", isCreate, 1, 50); message != "" {
+// validate checks the fields; type and name are required, also on an update since it writes every column
+func (device *DeviceSchema) validate() string {
+	if message := checkString(device.Type, "type", true, 1, 50); message != "" {
 		return message
 	}
 	if message := checkString(device.URL, "url", false, 0, 255); message != "" {
 		return message
 	}
-	if message := checkString(device.Name, "name", isCreate, 1, 100); message != "" {
+	if message := checkString(device.Name, "name", true, 1, 100); message != "" {
 		return message
 	}
 	if message := checkString(device.Periodicity, "periodicity", false, 0, 50); message != "" {
 		return message
+	}
+	if periodicity := deref(device.Periodicity); periodicity != "" {
+		if err := schedule.Validate(periodicity); err != nil {
+			return "periodicity: " + err.Error()
+		}
 	}
 	return checkString(device.Config, "config", false, 0, 500)
 }
@@ -84,6 +86,7 @@ func (device *DeviceSchema) ToDevice() *models.DeviceFields {
 	}
 }
 
+// TagSchema is a tag as sent by the back office
 type TagSchema struct {
 	Name             *string  `json:"name"`
 	Type             *string  `json:"type"`
@@ -97,46 +100,38 @@ type TagSchema struct {
 	DisplayIn        []string `json:"displayIn"`
 }
 
-type TagCreateSchema struct {
+// TagBody is the body of POST and PUT /tags
+type TagBody struct {
 	Tag *TagSchema `json:"tag"`
 }
 
-func (schema *TagCreateSchema) Validate() string {
-	if schema.Tag == nil {
+// Validate returns the first problem, or ""
+func (body *TagBody) Validate() string {
+	if body.Tag == nil {
 		return "tag: Invalid input: expected object, received undefined"
 	}
-	return schema.Tag.validate(true)
+	return body.Tag.validate()
 }
 
-type TagUpdateSchema struct {
-	Tag *TagSchema `json:"tag"`
-}
-
-func (schema *TagUpdateSchema) Validate() string {
-	if schema.Tag == nil {
-		return "tag: Invalid input: expected object, received undefined"
-	}
-	return schema.Tag.validate(false)
-}
-
-// validate checks the fields; name, type, valueType, valueStorage and deviceId are required when creating a tag
-func (tag *TagSchema) validate(isCreate bool) string {
-	if message := checkString(tag.Name, "name", isCreate, 1, 100); message != "" {
+// validate checks the fields; name, type, valueType, valueStorage and deviceId (0: no device) are
+// required, also on an update since it writes every column
+func (tag *TagSchema) validate() string {
+	if message := checkString(tag.Name, "name", true, 1, 100); message != "" {
 		return message
 	}
-	if message := checkString(tag.Type, "type", isCreate, 1, 50); message != "" {
+	if message := checkString(tag.Type, "type", true, 1, 20); message != "" {
 		return message
 	}
-	if message := checkString(tag.ValueType, "valueType", isCreate, 1, 50); message != "" {
+	if message := checkEnum(tag.ValueType, "valueType", true, []string{models.ValueTypeFloat, models.ValueTypeBoolean, models.ValueTypeLocation}); message != "" {
 		return message
 	}
-	if message := checkEnum(tag.ValueStorage, "valueStorage", isCreate, []string{"insert", "update"}); message != "" {
+	if message := checkEnum(tag.ValueStorage, "valueStorage", true, []string{models.StorageInsert, models.StorageUpdate}); message != "" {
 		return message
 	}
 	if message := checkString(tag.Config, "config", false, 0, 500); message != "" {
 		return message
 	}
-	if message := checkInt(tag.DeviceID, "deviceId", isCreate, 1); message != "" {
+	if message := checkInt(tag.DeviceID, "deviceId", true, 0); message != "" {
 		return message
 	}
 	if message := checkInt(tag.PeriodicityCount, "periodicityCount", false, 0); message != "" {
@@ -183,10 +178,10 @@ func checkString(value *string, name string, required bool, minLength int, maxLe
 		}
 		return ""
 	}
-	if len(*value) < minLength {
+	if utf8.RuneCountInString(*value) < minLength {
 		return fmt.Sprintf("%s: Too small: expected string to have >=%d characters", name, minLength)
 	}
-	if len(*value) > maxLength {
+	if utf8.RuneCountInString(*value) > maxLength {
 		return fmt.Sprintf("%s: Too big: expected string to have <=%d characters", name, maxLength)
 	}
 	return ""
@@ -201,6 +196,9 @@ func checkInt(value *int, name string, required bool, minimum int) string {
 	}
 	if *value < minimum {
 		return fmt.Sprintf("%s: Too small: expected number to be >=%d", name, minimum)
+	}
+	if *value > math.MaxInt32 { // the integer columns are 32 bits
+		return fmt.Sprintf("%s: Too big: expected number to be <=%d", name, math.MaxInt32)
 	}
 	return ""
 }

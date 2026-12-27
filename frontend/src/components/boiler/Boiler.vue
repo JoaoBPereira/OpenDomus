@@ -1,9 +1,8 @@
 <script setup lang="ts">
-  import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue';
+  import { computed, inject, onBeforeUnmount, onMounted, ref, type Ref } from 'vue';
 
-  import { formatDate, formatDateTime, getLatestFloat, type FloatTimeValue } from '../../utils';
-  import { getTagValueFloat } from '../../services/api';
-  import Modal from '../ui/Modal.vue';
+  import { getLatestFloat, type FloatTimeValue } from '../../utils';
+  import StateHistory from '../ui/StateHistory.vue';
   import { openChartKey } from '../../composables/useOpenChart';
   import { formatDelta, loadTemperature, temperatureTone, type TemperatureReading } from '../temperature/temperatureData';
   import { TAG_BOILER_DELTA, TAG_BOILER_EXHAUST, TAG_BOILER_HIGH_LIMIT, TAG_BOILER_IMPULSION, TAG_BOILER_RETURN, TAG_BOILER_STATE, TAG_BOILER_WATER_TEMP } from '../../constants/tagIds';
@@ -24,18 +23,29 @@
 
   let intervalId: number | undefined;
 
+  // Each reading fails on its own and keeps its last value.
+  const loadFloat = async (target: Ref<FloatTimeValue | undefined>, tagId: string) => {
+    try {
+      target.value = await getLatestFloat(tagId);
+    } catch (error) {
+      console.error(`Error loading the boiler tag ${tagId}:`, error);
+    }
+  };
+
   const fetchData = async () => {
-    tempWater.value = await loadTemperature(TAG_BOILER_WATER_TEMP, Date.now());
-    state.value = await getLatestFloat(TAG_BOILER_STATE);
-    deltaTemperature.value = await getLatestFloat(TAG_BOILER_DELTA);
-    highLimitTemperature.value = await getLatestFloat(TAG_BOILER_HIGH_LIMIT);
-    impulsionTemperature.value = await getLatestFloat(TAG_BOILER_IMPULSION);
-    returnTemperature.value = await getLatestFloat(TAG_BOILER_RETURN);
-    exhaustTemperature.value = await getLatestFloat(TAG_BOILER_EXHAUST);
+    await Promise.all([
+      loadTemperature(TAG_BOILER_WATER_TEMP, Date.now()).then((reading) => (tempWater.value = reading)),
+      loadFloat(state, TAG_BOILER_STATE),
+      loadFloat(deltaTemperature, TAG_BOILER_DELTA),
+      loadFloat(highLimitTemperature, TAG_BOILER_HIGH_LIMIT),
+      loadFloat(impulsionTemperature, TAG_BOILER_IMPULSION),
+      loadFloat(returnTemperature, TAG_BOILER_RETURN),
+      loadFloat(exhaustTemperature, TAG_BOILER_EXHAUST),
+    ]);
   };
 
   onMounted(() => {
-    fetchData();
+    void fetchData();
     intervalId = window.setInterval(fetchData, 60000);
   });
 
@@ -94,64 +104,12 @@
 
   const boilerState = computed(() => describeState(state.value?.value));
 
-  // ── State history dialog ──────────────────────────────────────────────
-  const TZ = 'Europe/Lisbon';
-  const dayKey = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: TZ });
-  const formatTime = (d: Date) => d.toLocaleTimeString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit', second: '2-digit' });
-
   const historyOpen = ref(false);
-  const historyTitle = ref('Boiler State');
-  const historyRange = ref(24);
-  const historyData = ref<Array<{ value: number; date: Date }>>([]);
-
-  const fetchHistory = async () => {
-    const now = new Date();
-    const from = new Date();
-    from.setHours(from.getHours() - historyRange.value);
-
-    const json = await getTagValueFloat(TAG_BOILER_STATE, from.toISOString(), now.toISOString());
-    const values = json.map((element) => ({ value: element.value, date: new Date(element.time) })).sort((a, b) => a.date.getTime() - b.date.getTime());
-    // Keep only the readings where the state actually changed.
-    historyData.value = values.filter((item, index) => index === 0 || item.value !== values[index - 1].value);
-
-    historyTitle.value = values.length > 0 ? `Boiler State - Last Update: ${formatDateTime(values[values.length - 1].date)}` : 'Boiler State';
-  };
-
-  const openHistory = () => {
-    historyOpen.value = true;
-    fetchHistory();
-  };
-
-  const historyGroups = computed(() => {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const todayKey = dayKey(new Date());
-    const yesterdayKey = dayKey(yesterday);
-
-    const groups: Array<{ key: string; label: string; items: Array<{ value: number; date: Date; status: string; label: string }> }> = [];
-    [...historyData.value]
-      .sort((a, b) => b.date.getTime() - a.date.getTime())
-      .forEach((item) => {
-        const key = dayKey(item.date);
-        let group = groups[groups.length - 1];
-        if (!group || group.key !== key) {
-          const dateLabel = formatDate(item.date);
-          const prefix = key === todayKey ? 'Today' : key === yesterdayKey ? 'Yesterday' : item.date.toLocaleDateString('en-US', { timeZone: TZ, weekday: 'long' });
-          group = { key, label: `${prefix} · ${dateLabel}`, items: [] };
-          groups.push(group);
-        }
-        group.items.push({ ...item, ...describeState(item.value) });
-      });
-    return groups;
-  });
+  const describeHistory = (value: number) => ({ title: `Boiler \u2192 ${describeState(value).label}`, subtitle: `State ${value}` });
 
   const flowDelta = computed(() => {
     if (impulsionTemperature.value === undefined || returnTemperature.value === undefined) return EMPTY;
     return formatDelta(Math.round((impulsionTemperature.value.value - returnTemperature.value.value) * 10) / 10);
-  });
-
-  const statusText = computed(() => {
-    return `state ${state.value?.value}`;
   });
 
   const tankStyle = computed(() => (water.value === undefined ? {} : { backgroundColor: temperatureTone(water.value, SCALE_MIN, SCALE_MAX) }));
@@ -222,12 +180,12 @@
         <span class="waterDelta" :class="waterTrend">{{ waterDelta }}</span>
       </button>
 
-      <button type="button" class="statePill" @click="openHistory">
+      <button type="button" class="statePill" @click="historyOpen = true">
         <span class="stateDot" :class="boilerState.status" />
         {{ boilerState.label }}
       </button>
 
-      <span class="status">{{ `state ${state?.value?.valueOf()}` }}</span>
+      <span class="status">state {{ state?.value ?? EMPTY }}</span>
     </div>
 
     <div class="pipes">
@@ -249,39 +207,9 @@
       </button>
     </div>
 
-    <!-- Teleported: the card's size containment would otherwise trap the fixed overlay. -->
-    <Teleport to="body">
-      <Modal :open="historyOpen" :title="historyTitle" @close="historyOpen = false">
-        <div class="historyBody">
-          <div style="padding-left: 1vw">
-            <label class="historySelectLabel">
-              Time Range
-              <select v-model.number="historyRange" class="historySelect" @change="fetchHistory">
-                <option :value="24">24 Hours</option>
-                <option :value="48">48 Hours</option>
-                <option :value="168">7 Days</option>
-                <option :value="720">1 Month</option>
-              </select>
-            </label>
-          </div>
-          <div class="timeline">
-            <div v-for="group in historyGroups" :key="group.key" class="timeline-group">
-              <div class="timeline-day">{{ group.label }}</div>
-              <div v-for="item in group.items" :key="item.date.toISOString()" class="timeline-item">
-                <div class="timeline-time">{{ formatTime(item.date) }}</div>
-                <div class="timeline-marker">
-                  <div class="timeline-icon"><span class="stateDot" :class="item.status" /></div>
-                </div>
-                <div class="timeline-content">
-                  <div class="timeline-title">Boiler &rarr; {{ item.label }}</div>
-                  <div class="timeline-subtitle">State {{ item.value }}</div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </Modal>
-    </Teleport>
+    <StateHistory :open="historyOpen" title="Boiler State" :tag-id="TAG_BOILER_STATE" :describe="describeHistory" @close="historyOpen = false">
+      <template #icon="{ value }"><span class="stateDot historyDot" :class="describeState(value).status" /></template>
+    </StateHistory>
   </div>
 </template>
 
@@ -650,108 +578,9 @@
     }
   }
 
-  // ── State history dialog ──────────────────────────────────────────────
-  .historySelectLabel {
-    display: inline-flex;
-    flex-direction: column;
-    gap: 6px;
-    color: #ffffff;
-    font-size: 0.85rem;
-  }
-
-  .historySelect {
-    background: #111111;
-    color: #ffffff;
-    border: 1px solid #444444;
-    border-radius: 4px;
-    padding: 6px 8px;
-  }
-
-  .historyBody {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-  }
-
-  .timeline {
-    flex: 1;
-    min-height: 0;
-    padding: 12px 1vw;
-    color: #ffffff;
-    overflow-y: auto;
-  }
-
-  .timeline-group {
-    margin-bottom: 16px;
-  }
-
-  .timeline-day {
-    font-size: 0.95rem;
-    color: #dddddd;
-    margin-bottom: 12px;
-  }
-
-  .timeline-item {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    position: relative;
-    min-height: 56px;
-  }
-
-  .timeline-time {
-    width: 90px;
-    text-align: right;
-    font-size: 0.8rem;
-    color: #aaaaaa;
-    padding-top: 10px;
-  }
-
-  .timeline-marker {
-    position: relative;
-    display: flex;
-    justify-content: center;
-    width: 36px;
-    align-self: stretch;
-  }
-
-  .timeline-item:not(:last-child) .timeline-marker::after {
-    content: '';
-    position: absolute;
-    top: 36px;
-    bottom: 0;
-    left: 50%;
-    width: 1px;
-    background: #444444;
-  }
-
-  .timeline-icon {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: #2a2a30;
-
-    .stateDot {
-      width: 14px;
-      height: 14px;
-      box-shadow: none;
-    }
-  }
-
-  .timeline-content {
-    padding-top: 4px;
-  }
-
-  .timeline-title {
-    font-size: 0.95rem;
-  }
-
-  .timeline-subtitle {
-    font-size: 0.75rem;
-    color: #aaaaaa;
-    margin-top: 2px;
+  .stateDot.historyDot {
+    width: 14px;
+    height: 14px;
+    box-shadow: none;
   }
 </style>

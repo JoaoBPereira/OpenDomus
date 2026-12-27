@@ -13,15 +13,15 @@ type shellyEMStatus struct {
 	Emeters []shellyMeter `json:"emeters"`
 }
 
+// ShellyEM is a Shelly EM energy meter
 type ShellyEM struct {
 	models.DeviceFields
 	poller
 }
 
+// NewShellyEM builds the device and starts reading it
 func NewShellyEM(deps Deps, fields models.DeviceFields) (*ShellyEM, error) {
 	device := &ShellyEM{DeviceFields: fields}
-	device.Type = "Shelly EM"
-	device.Enabled = true
 	device.init(deps, fields.ID)
 	if err := device.start(fields.Periodicity, device.poll); err != nil {
 		return nil, err
@@ -29,6 +29,7 @@ func NewShellyEM(deps Deps, fields models.DeviceFields) (*ShellyEM, error) {
 	return device, nil
 }
 
+// Stop ends the reading
 func (device *ShellyEM) Stop() {
 	device.stop()
 }

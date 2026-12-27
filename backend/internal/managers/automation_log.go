@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"od/internal/models"
 )
@@ -44,7 +45,8 @@ func (manager *AutomationsManager) nodeName(node models.AutomationNode) string {
 	case models.NodeDevice:
 		return pick(node.On, "turn on ", "turn off ") + manager.deviceName(node.DeviceID)
 	case models.NodeHTTP:
-		return cmp.Or(node.Method, http.MethodGet) + " " + node.URL
+		address, _, _ := strings.Cut(node.URL, "?") // the query may hold an API key
+		return cmp.Or(node.Method, http.MethodGet) + " " + address
 	}
 	return node.Type + " " + node.ID
 }

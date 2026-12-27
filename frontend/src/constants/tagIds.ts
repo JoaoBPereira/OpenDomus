@@ -57,19 +57,6 @@ export const TAG_POWER_FRONTERA = 44;
 export const TAG_POWER_WASHING = 47;
 export const TAG_POWER_TOASTER = 50;
 
-export const TAG_POWER_INSTANTANEOUS = [
-  TAG_POWER_TOTAL,
-  TAG_POWER_TV,
-  TAG_POWER_CAPTUR,
-  TAG_POWER_SERVER,
-  TAG_POWER_HOT_WATER,
-  TAG_POWER_PC,
-  TAG_POWER_DISHWASHER,
-  TAG_POWER_FRONTERA,
-  TAG_POWER_WASHING,
-  TAG_POWER_TOASTER,
-];
-
 // ── Power device names ────────────────────────────────────────────────────
 export const TAG_POWER_TOTAL_NAME = 'total';
 export const TAG_POWER_TV_NAME = 'tv';
@@ -97,14 +84,6 @@ export const TAG_POWER_ID_NAMES: { [key: number]: string } = {
 
 // ── Energy (cumulative Wh / Wm) ────────────────────────────────────────────
 export const TAG_ENERGY_TOTAL = 11;
-export const TAG_ENERGY_TV = 13;
-export const TAG_ENERGY_CAPTUR = 21;
-export const TAG_ENERGY_SERVER_ROOM = 24;
-export const TAG_ENERGY_PC = 30;
-export const TAG_ENERGY_HOT_WATER = 28;
-export const TAG_ENERGY_DISHWASHER = 39;
-export const TAG_ENERGY_FRONTERA = 45;
-export const TAG_ENERGY_WASHING = 48;
 
 // ── Car ────────────────────────────────────────────────────────────────────
 export const TAG_CAR_CAPTUR_BATTERY = 33;

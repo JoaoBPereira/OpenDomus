@@ -15,6 +15,7 @@ type TagValueLocation struct {
 	Time      time.Time `json:"time" db:"time"`
 }
 
+// NewTagValueLocation builds a value of the tag
 func NewTagValueLocation(tagID int, latitude float64, longitude float64, accuracy float64, altitude float64, speed float64, at time.Time) *TagValueLocation {
 	if at.IsZero() {
 		at = time.Now()
@@ -30,6 +31,7 @@ func NewTagValueLocation(tagID int, latitude float64, longitude float64, accurac
 	}
 }
 
+// GetTime implements TagValue
 func (tagValue *TagValueLocation) GetTime() time.Time {
 	return tagValue.Time
 }

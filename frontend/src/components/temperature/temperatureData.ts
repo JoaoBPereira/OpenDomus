@@ -1,13 +1,6 @@
+import { mix, ramp, rgb } from '../../colors';
 import { getLatestTagValueFloat, getTagValueFloat, type TagValueFloat } from '../../services/api';
-import {
-  TAG_TEMP_EDUARDO_ROOM,
-  TAG_TEMP_FILIPE_ROOM,
-  TAG_TEMP_HALLWAY,
-  TAG_TEMP_KIDS_OFFICE,
-  TAG_TEMP_LIVING_ROOM,
-  TAG_TEMP_MAIN_ROOM,
-  TAG_TEMP_MEN_CAVE,
-} from '../../constants/tagIds';
+import { TAG_TEMP_EDUARDO_ROOM, TAG_TEMP_FILIPE_ROOM, TAG_TEMP_HALLWAY, TAG_TEMP_KIDS_OFFICE, TAG_TEMP_LIVING_ROOM, TAG_TEMP_MAIN_ROOM, TAG_TEMP_MEN_CAVE } from '../../constants/tagIds';
 
 export interface Room {
   area: string;
@@ -51,26 +44,17 @@ const WARM_RGB = [255, 146, 58];
 const BASE_RGB = [40, 40, 44];
 const TONE_STRENGTH = 0.3;
 
-function mix(from: number[], to: number[], amount: number) {
-  return from.map((channel, index) => Math.round(channel + (to[index] - channel) * amount));
-}
-
-function scaleRgb(value: number, min: number, max: number) {
-  const position = Math.min(Math.max((value - min) / (max - min), 0), 1);
-  const [from, to, amount] = position < 0.5 ? [COOL_RGB, NEUTRAL_RGB, position * 2] : [NEUTRAL_RGB, WARM_RGB, (position - 0.5) * 2];
-  return mix(from, to, amount);
-}
+const scaleRgb = (value: number, min: number, max: number) => ramp(value, [min, (min + max) / 2, max], [COOL_RGB, NEUTRAL_RGB, WARM_RGB]);
 
 // The dashboard's temperature scale at full strength, for text, lines and dots.
 export function temperatureColor(value: number, min: number, max: number) {
-  return `rgb(${scaleRgb(value, min, max).join(', ')})`;
+  return rgb(scaleRgb(value, min, max));
 }
 
 // Blue at min, neutral grey halfway, orange at max, blended into a dark base.
 // Solid colors keep overlapping tiles, like Kitchen over Living Room, the same shade.
 export function temperatureTone(value: number, min: number, max: number) {
-  const [red, green, blue] = mix(BASE_RGB, scaleRgb(value, min, max), TONE_STRENGTH);
-  return `rgb(${red}, ${green}, ${blue})`;
+  return rgb(mix(BASE_RGB, scaleRgb(value, min, max), TONE_STRENGTH));
 }
 
 function parseReading(raw: TagValueFloat): { value: number; timestamp: Date } {
@@ -102,12 +86,12 @@ export function formatDelta(delta?: number) {
 }
 
 export async function loadTemperature(tagId: string, now: number): Promise<TemperatureReading> {
-  const [latest, history] = await Promise.allSettled([
-    getLatestTagValueFloat(tagId),
-    getTagValueFloat(tagId, new Date(now - HOUR - TOLERANCE).toISOString(), new Date().toISOString()),
-  ]);
+  const [latest, history] = await Promise.allSettled([getLatestTagValueFloat(tagId), getTagValueFloat(tagId, new Date(now - HOUR - TOLERANCE).toISOString(), new Date().toISOString())]);
   if (latest.status === 'rejected') {
     return { error: 'Temperature unavailable. Retrying every minute.' };
+  }
+  if (!latest.value) {
+    return { error: 'No temperature received yet.' };
   }
   let reading: { value: number; timestamp: Date };
   try {
@@ -116,11 +100,10 @@ export async function loadTemperature(tagId: string, now: number): Promise<Tempe
     return { error: 'Invalid temperature data. Retrying every minute.' };
   }
   const stale = now - reading.timestamp.getTime() > 24 * HOUR;
-  const historyAvailable = history.status === 'fulfilled' && Array.isArray(history.value);
   return {
     ...reading,
     stale,
-    delta: history.status === 'fulfilled' && historyAvailable ? hourlyDelta(reading.value, reading.timestamp, history.value, now) : undefined,
-    historyError: !historyAvailable ? 'Hourly history unavailable. Retrying every minute.' : undefined,
+    delta: history.status === 'fulfilled' ? hourlyDelta(reading.value, reading.timestamp, history.value, now) : undefined,
+    historyError: history.status === 'rejected' ? 'Hourly history unavailable. Retrying every minute.' : undefined,
   };
 }

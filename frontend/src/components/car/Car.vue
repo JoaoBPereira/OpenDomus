@@ -21,14 +21,12 @@
 
   let intervalId: number | undefined;
 
-  const fetchData = () => {
-    getLatestTagValueFloat(props.batteryTagId).then((json) => {
-      battery.value = Number(json.value);
-    });
-
-    getTagValueBooleanHistory(props.plugTagId, 1).then((json) => {
-      pluggedIn.value = Boolean(json[0]?.value);
-    });
+  const fetchData = async () => {
+    const [level, plug] = await Promise.allSettled([getLatestTagValueFloat(props.batteryTagId), getTagValueBooleanHistory(props.plugTagId, 1)]);
+    if (level.status === 'fulfilled') battery.value = level.value?.value;
+    else console.error('Error loading the car battery:', level.reason);
+    if (plug.status === 'fulfilled') pluggedIn.value = Boolean(plug.value[0]?.value);
+    else console.error('Error loading the car plug:', plug.reason);
   };
 
   // Any charge lights the first segment, matching the old display.
@@ -46,7 +44,7 @@
   }
 
   onMounted(() => {
-    fetchData();
+    void fetchData();
     intervalId = window.setInterval(fetchData, 10000);
   });
 

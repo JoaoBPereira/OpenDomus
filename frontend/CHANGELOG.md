@@ -60,8 +60,18 @@ All notable changes to the frontend dashboard are listed here.
 - **Boiler** layout tweaks: column widths and the position of the flow−return difference.
 - **Power section** spacing: the gap above the Devices panel now applies on phones only.
 
+- **API changes** (this version needs the backend of the same version):
+  - Empty lists arrive as `[]`, and a tag without a value as `null` instead of `0` in 1970. Cards show a dash, and are left out of averages and totals, until the first value.
+  - The car's location history is requested with `timestampBegin` / `timestampEnd`, like the other ranges.
+  - The admin sign-in lasts 7 days instead of 30.
+
 ### Fixed
 
+- Energy cards refresh today, this week and this month every 5 minutes, and the finished periods when the day changes, instead of only when the page loads. They show a dash until their values load.
+- An empty history no longer breaks the boiler history and the device chart; charts and histories say when they fail to load.
+- One device, boiler tag or energy tag that fails no longer stops the others from updating.
+- Costs show 0 instead of `NaN` when `config.json` has no `priceKwh`.
+- Dialogs close with Escape, keep the keyboard focus inside and give it back on close. The boiler history uses 24-hour times, like the gate's.
 - The Devices "Unknown" share showed the known devices' share instead of its own.
 - The per-minute breakdown pop-up no longer counts the house total as one of the devices, so its percentages add up to 100%.
 

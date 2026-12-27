@@ -10,10 +10,12 @@ type TagValueFloat struct {
 	Value float64   `json:"value" db:"value"`
 }
 
+// NewTagValueFloat builds a value of the tag
 func NewTagValueFloat(tagID int, at time.Time, value float64) *TagValueFloat {
 	return &TagValueFloat{TagID: tagID, Time: at, Value: value}
 }
 
+// GetTime implements TagValue
 func (tagValue *TagValueFloat) GetTime() time.Time {
 	return tagValue.Time
 }

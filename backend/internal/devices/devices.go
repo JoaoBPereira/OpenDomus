@@ -50,18 +50,17 @@ func (p *poller) start(periodicity string, poll func(ctx context.Context)) error
 	if strings.TrimSpace(periodicity) == "" {
 		return nil
 	}
-	run := func() {
+	job, err := schedule.New(periodicity, func() {
 		p.runCount.Add(1)
 		ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 		defer cancel()
 		poll(ctx)
-	}
-	job, err := schedule.New(periodicity, run)
+	})
 	if err != nil {
 		return err
 	}
 	p.job = job
-	go run()
+	go job.Run()
 	return nil
 }
 

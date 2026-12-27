@@ -1,6 +1,7 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
+  import { ramp, rgb } from '../../colors';
   import { createAutomation, deleteAutomation, getAutomations, getDevices, getLatestTagValueFloat, getTags, setTargetTemperature, updateAutomation } from '../../services/api';
   import { overrideAutomation, overrideAutomationOf, overrideOf, readOverrides, scheduleOf, type Overrides } from './schedule';
 
@@ -54,11 +55,7 @@
 
   const percent = (temperature: number) => Math.min(Math.max(((temperature - min) / (max - min)) * 100, 0), 100);
 
-  function tempColor(temperature: number) {
-    const [from, to, amount] = temperature < NEUTRAL ? [BLUE, GREY, (temperature - COOL) / (NEUTRAL - COOL)] : [GREY, RED, (temperature - NEUTRAL) / (HOT - NEUTRAL)];
-    const share = Math.min(Math.max(amount, 0), 1);
-    return `rgb(${from.map((channel, index) => Math.round(channel + (to[index] - channel) * share)).join(', ')})`;
-  }
+  const tempColor = (temperature: number) => rgb(ramp(temperature, [COOL, NEUTRAL, HOT], [BLUE, GREY, RED]));
 
   // ── Readings ────────────────────────────────────────────────────────────
   const format = (temperature?: number) => temperature?.toFixed(1) ?? EMPTY;
@@ -83,14 +80,13 @@
 
   const hours = computed(() => schedule.value.slice(0, 24).map((temperature, hour) => overrides.value[hour] ?? temperature));
   const canToggle = (hour: number) => !blocked.value && hourNow.value !== undefined && hour >= hourNow.value && schedule.value[hour] !== null;
-  const hourLabel = (hour: number, temperature: number | null) => `${pad(hour)}:00 -> ${pad(hour + 1)}:00\n${temperature === null ? 'not set' : `${temperature}°`}${hour in overrides.value ? ', changed by hand' : ''}`;
+  const hourLabel = (hour: number, temperature: number | null) =>
+    `${pad(hour)}:00 -> ${pad(hour + 1)}:00\n${temperature === null ? 'not set' : `${temperature}°`}${hour in overrides.value ? ', changed by hand' : ''}`;
   const pad = (hour: number) => hour.toString().padStart(2, '0');
 
   // ── Loading and saving ──────────────────────────────────────────────────
-  // A tag without a value yet answers 0 in 1970.
   async function latestValue(tagId: number) {
-    const json = await getLatestTagValueFloat(tagId);
-    return Date.parse(json.time) > 0 ? json.value : undefined;
+    return (await getLatestTagValueFloat(tagId))?.value;
   }
 
   async function findDevice() {
@@ -260,7 +256,7 @@
   }
 
   onMounted(() => {
-    load();
+    void load();
     intervalId = window.setInterval(load, 30000);
   });
 
@@ -293,7 +289,15 @@
         <span v-if="difference" class="difference" :class="{ below: difference.below, above: difference.above }">{{ difference.text }}</span>
       </div>
 
-      <button type="button" class="lock" :class="{ unlocked: !locked }" :disabled="disabled" :title="locked ? 'Unlock' : 'Lock'" :aria-label="locked ? 'Unlock the controls' : 'Lock the controls'" @click="locked ? unlock() : lock()">
+      <button
+        type="button"
+        class="lock"
+        :class="{ unlocked: !locked }"
+        :disabled="disabled"
+        :title="locked ? 'Unlock' : 'Lock'"
+        :aria-label="locked ? 'Unlock the controls' : 'Lock the controls'"
+        @click="locked ? unlock() : lock()"
+      >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <rect x="5" y="11" width="14" height="10" rx="2" />
           <path :d="locked ? 'M8 11V7a4 4 0 0 1 8 0v4' : 'M8 11V7a4 4 0 0 1 7.8-1.2'" />
@@ -385,7 +389,7 @@
     justify-content: space-between;
     width: 24.4vw;
     min-height: 0;
-    padding: 1vh 1.2vw;
+    padding: 0.5vh 0.5vw;
     border: 0.08vw solid #25252b;
     border-radius: 0.8vw;
     background: $card-bg;

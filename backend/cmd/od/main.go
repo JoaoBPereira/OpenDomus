@@ -1,6 +1,8 @@
 // Command od is the home automation backend: it polls the devices, stores their readings and
 // serves the REST and MCP APIs.
 //
+// Both run from the backend folder:
+//
 //	go run ./cmd/od            # reads .env from the parent directory
 //	go run ./cmd/od --debug    # keep tag values in memory only (no tag value or log writes)
 package main
@@ -68,7 +70,6 @@ func run(cfg *config.Config, debug bool) error {
 		return err
 	}
 	defer app.Stop()
-	defer app.mcp.Close()
 
 	serverErrors := make(chan error, 1)
 	go func() {
@@ -87,6 +88,7 @@ func run(cfg *config.Config, debug bool) error {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	app.mcp.Close() // its open streams would use up the time below
 	if err := app.rest.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		slog.Error("http server shutdown failed", "err", err)
 	}

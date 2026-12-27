@@ -12,7 +12,7 @@ export default defineConfig(({ command }) => ({
   base: './', // Makes all script/CSS references relative to current folder
   plugins: [
     vue(),
-    checker({ typescript: true }),
+    checker({ vueTsc: true }),
     // add visualizer only for build to avoid dev overhead
     ...(command === 'build' ? [visualizer({ filename: './dist/stats.html', open: false })] : [])
   ],

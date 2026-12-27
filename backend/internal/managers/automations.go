@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"od/internal/config"
 	"od/internal/httpclient"
@@ -43,12 +45,14 @@ type runningAutomation struct {
 	wasOn   map[string]bool        // inputs of the actions and waitChecks on the last evaluation
 	waits   map[string]*time.Timer // waitCheck delays running
 	stopped bool
+	ran     map[string]bool // one-time actions that worked ("timer/action"), used only by runOneTime
 }
 
 func newRunningAutomation(automation models.Automation) *runningAutomation {
-	return &runningAutomation{Automation: automation, wasOn: map[string]bool{}, waits: map[string]*time.Timer{}}
+	return &runningAutomation{Automation: automation, wasOn: map[string]bool{}, waits: map[string]*time.Timer{}, ran: map[string]bool{}}
 }
 
+// NewAutomationsManager builds the manager
 func NewAutomationsManager(cfg *config.Config, db *postgres.DB, tags *TagsManager, devices *DevicesManager, http *httpclient.Client) *AutomationsManager {
 	return &AutomationsManager{cfg: cfg, db: db, tags: tags, devices: devices, http: http}
 }
@@ -62,11 +66,27 @@ func (manager *AutomationsManager) Start(ctx context.Context) error {
 	}
 
 	manager.mutex.Lock()
-	defer manager.mutex.Unlock()
 	for _, automation := range automations {
 		manager.startOne(automation)
 	}
-	slog.Info("automations started", "count", len(manager.running))
+	// An action whose input was already true in the values loaded from the database was done before
+	// the restart. The waits are left out: one that was running has to start again.
+	for _, running := range manager.running {
+		results := evaluateGraph(running.Graph, "", manager.tags.LoadedValue)
+		for _, node := range running.Graph.Nodes {
+			if isAction(node.Type) {
+				running.wasOn[node.ID] = results[node.ID].input
+			}
+		}
+	}
+	started := slices.Clone(manager.running)
+	manager.mutex.Unlock()
+	slog.Info("automations started", "count", len(started))
+
+	// The devices are already polled: act on what changed since the values were loaded
+	for _, running := range started {
+		manager.evaluate(running, "", "", "start")
+	}
 	return nil
 }
 
@@ -121,6 +141,7 @@ func (manager *AutomationsManager) scheduleNode(running *runningAutomation, node
 	return nil
 }
 
+// Stop ends the timers and the waits of every automation
 func (manager *AutomationsManager) Stop() {
 	manager.mutex.Lock()
 	defer manager.mutex.Unlock()
@@ -242,16 +263,19 @@ func (manager *AutomationsManager) lastValue(tagID int) models.TagValue {
 	return tag.GetLatestValue()
 }
 
-// runAction does the action; name is "automation: action" in words, used in the logs. Only a failed
-// HTTP request or an unknown device is an error: the others report their own failures.
+// runAction does the action; name is "automation: action" in words, used in the logs. A
+// failure is logged here and returned.
 func (manager *AutomationsManager) runAction(log *slog.Logger, node models.AutomationNode, name string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), jobTimeout)
 	defer cancel()
 
 	switch node.Type {
 	case models.NodeWhatsApp:
-		log.Info(name + ": sending")
-		sendWhatsApp(manager.cfg, manager.http, node.Text)
+		if err := sendWhatsApp(ctx, manager.cfg, manager.http, node.Text); err != nil {
+			log.Error(name+": failed", "err", err)
+			return err
+		}
+		log.Info(name + ": sent")
 	case models.NodeDevice:
 		device := manager.devices.PowerDevice(node.DeviceID)
 		if device == nil {
@@ -266,13 +290,15 @@ func (manager *AutomationsManager) runAction(log *slog.Logger, node models.Autom
 			log.Info(name + ": nothing sent, it is already " + pick(on, "on - ", "off - "))
 			return nil
 		}
+		turn := device.TurnOff
 		if node.On {
-			device.TurnOn(ctx)
-		} else {
-			device.TurnOff(ctx)
+			turn = device.TurnOn
 		}
-		// TurnOn/TurnOff report their own failures, so this only says the command went out
-		log.Info(name + ": command sent")
+		if err := turn(ctx); err != nil {
+			log.Error(name+": failed", "err", err)
+			return err
+		}
+		log.Info(name + ": done")
 	case models.NodeHTTP:
 		_, status, err := manager.http.Do(ctx, cmp.Or(node.Method, http.MethodGet), node.URL, node.Body, node.Headers)
 		if err != nil {
@@ -287,19 +313,24 @@ func (manager *AutomationsManager) runAction(log *slog.Logger, node models.Autom
 // ValidateAutomation is the check of the REST handlers before saving
 func ValidateAutomation(automation *models.Automation) error {
 	if automation.Name == "" {
-		return fmt.Errorf("name is required")
+		return errors.New("name is required")
+	}
+	if utf8.RuneCountInString(automation.Name) > 256 {
+		return errors.New("name must be 256 characters or fewer")
 	}
 	return validateGraph(automation.Graph)
 }
 
 const automationColumns = "id, name, enabled, graph"
 
+// ReadAllFromDB returns every automation, also the disabled ones
 func (manager *AutomationsManager) ReadAllFromDB(ctx context.Context) ([]models.Automation, error) {
 	var rows []models.Automation
 	err := manager.db.QueryInto(ctx, &rows, "SELECT "+automationColumns+" FROM public.automation ORDER BY id")
 	return rows, err
 }
 
+// ReadFromDB returns one automation, or ErrNotFound
 func (manager *AutomationsManager) ReadFromDB(ctx context.Context, id int) (*models.Automation, error) {
 	var rows []models.Automation
 	if err := manager.db.QueryInto(ctx, &rows, "SELECT "+automationColumns+" FROM public.automation WHERE id = $1", id); err != nil {
@@ -311,14 +342,17 @@ func (manager *AutomationsManager) ReadFromDB(ctx context.Context, id int) (*mod
 	return &rows[0], nil
 }
 
+// CreateInDB saves a new automation and starts it when it is enabled
 func (manager *AutomationsManager) CreateInDB(ctx context.Context, automation *models.Automation) (*models.Automation, error) {
 	return manager.write(ctx, "INSERT INTO public.automation (name, enabled, graph) VALUES ($1, $2, $3::jsonb) RETURNING "+automationColumns, automation)
 }
 
+// UpdateInDB saves the automation and restarts it
 func (manager *AutomationsManager) UpdateInDB(ctx context.Context, id int, automation *models.Automation) (*models.Automation, error) {
 	return manager.write(ctx, "UPDATE public.automation SET name = $1, enabled = $2, graph = $3::jsonb WHERE id = $4 RETURNING "+automationColumns, automation, id)
 }
 
+// DeleteInDB deletes the automation and stops it
 func (manager *AutomationsManager) DeleteInDB(ctx context.Context, id int) error {
 	deleted, err := manager.db.Exec(ctx, "DELETE FROM public.automation WHERE id = $1", id)
 	if err != nil {

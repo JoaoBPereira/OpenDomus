@@ -1,6 +1,7 @@
 <script setup lang="ts">
   import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue';
 
+  import { ramp, rgb } from '../../colors';
   import { getLatestTagValueFloat } from '../../services/api';
   import { openChartKey } from '../../composables/useOpenChart';
   import { TAG_PC_CPU_LOAD, TAG_PC_CPU_TEMP, TAG_PC_GPU_LOAD, TAG_PC_GPU_TEMP } from '../../constants/tagIds';
@@ -42,7 +43,7 @@
 
     const next: Record<string, number | undefined> = {};
     results.forEach((result, index) => {
-      if (result.status !== 'fulfilled') return;
+      if (result.status !== 'fulfilled' || !result.value) return;
       const time = Date.parse(result.value.timestamp ?? result.value.time);
       if (Date.now() - time < MAX_READING_AGE) next[tags[index]] = Number(result.value.value);
     });
@@ -50,25 +51,8 @@
   };
 
   // ── Colours ───────────────────────────────────────────────────────────
-  function mix(from: number[], to: number[], amount: number) {
-    return from.map((channel, index) => Math.round(channel + (to[index] - channel) * amount));
-  }
-
-  function rampColor(value: number, [warm, amber, hot]: number[]) {
-    let color = TEAL;
-    if (value >= hot) color = RED;
-    else if (value >= amber) color = mix(AMBER, RED, (value - amber) / (hot - amber));
-    else if (value > warm) color = mix(TEAL, AMBER, (value - warm) / (amber - warm));
-    return `rgb(${color.join(', ')})`;
-  }
-
-  function rampColorLoad(value: number, [warm, amber, hot]: number[]) {
-    let color = INDIGO;
-    if (value >= hot) color = SKY;
-    else if (value >= amber) color = mix(BLUE, SKY, (value - amber) / (hot - amber));
-    else if (value > warm) color = mix(INDIGO, BLUE, (value - warm) / (amber - warm));
-    return `rgb(${color.join(', ')})`;
-  }
+  const tempColor = (value: number) => rgb(ramp(value, TEMP_STOPS, [TEAL, AMBER, RED]));
+  const loadColor = (value: number) => rgb(ramp(value, LOAD_STOPS, [INDIGO, BLUE, SKY]));
 
   // ── Rows ──────────────────────────────────────────────────────────────
   const clamp = (value: number) => Math.min(Math.max(value, 0), 1);
@@ -89,10 +73,10 @@
         temp,
         loadText: load === undefined ? EMPTY : Math.round(load).toString(),
         tempText: temp === undefined ? EMPTY : Math.round(temp).toString(),
-        loadColor: load === undefined ? undefined : rampColorLoad(load, LOAD_STOPS),
-        tempColor: temp === undefined ? undefined : rampColor(temp, TEMP_STOPS),
-        loadRing: load === undefined ? undefined : ringStyle(clamp(load / 100), rampColorLoad(load, LOAD_STOPS)),
-        tempRing: temp === undefined ? undefined : ringStyle(clamp((temp - TEMP_MIN) / (TEMP_MAX - TEMP_MIN)), rampColor(temp, TEMP_STOPS)),
+        loadColor: load === undefined ? undefined : loadColor(load),
+        tempColor: temp === undefined ? undefined : tempColor(temp),
+        loadRing: load === undefined ? undefined : ringStyle(clamp(load / 100), loadColor(load)),
+        tempRing: temp === undefined ? undefined : ringStyle(clamp((temp - TEMP_MIN) / (TEMP_MAX - TEMP_MIN)), tempColor(temp)),
       };
     }),
   );
@@ -100,7 +84,7 @@
   const offline = computed(() => Object.keys(readings.value).length === 0);
 
   onMounted(() => {
-    fetchData();
+    void fetchData();
     intervalId = window.setInterval(fetchData, 10000);
   });
 

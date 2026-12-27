@@ -18,7 +18,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/od ./cmd/od
 # -----------------------------------------------------------------------------
 FROM alpine:3.22
 
-RUN apk add --no-cache nginx ca-certificates
+RUN apk add --no-cache nginx ca-certificates tzdata
 
 WORKDIR /usr/src/app
 

@@ -1,7 +1,9 @@
 package routes
 
 import (
+	"cmp"
 	"context"
+	"crypto/subtle"
 	"net/http"
 	"strings"
 )
@@ -43,4 +45,22 @@ func (auth *Auth) Middleware(next http.HandlerFunc) http.HandlerFunc {
 func User(request *http.Request) *TokenPayload {
 	user, _ := request.Context().Value(userContextKey).(*TokenPayload)
 	return user
+}
+
+// Admin is Middleware for the routes that only the admin role may use
+func (auth *Auth) Admin(next http.HandlerFunc) http.HandlerFunc {
+	return auth.Middleware(func(response http.ResponseWriter, request *http.Request) {
+		if User(request).Role != "admin" {
+			SendMessage(response, http.StatusForbidden, "Only an admin can do this.")
+			return
+		}
+		next(response, request)
+	})
+}
+
+// hasAPIKey checks the key of a device or phone: the X-API-Key header, or the end of the path for
+// those that cannot send headers. Without a configured key nothing gets in.
+func hasAPIKey(request *http.Request, key string) bool {
+	sent := cmp.Or(request.PathValue("apikey"), request.Header.Get("X-API-Key"))
+	return key != "" && subtle.ConstantTimeCompare([]byte(sent), []byte(key)) == 1
 }

@@ -17,10 +17,9 @@ type RohanAir struct {
 	tuyaKey string
 }
 
+// NewRohanAir builds the device and starts reading it
 func NewRohanAir(deps Deps, fields models.DeviceFields, tuyaID string, tuyaKey string) (*RohanAir, error) {
 	device := &RohanAir{DeviceFields: fields, tuyaID: tuyaID, tuyaKey: tuyaKey}
-	device.Type = "Rohan Air"
-	device.Enabled = true
 	device.init(deps, fields.ID)
 	if err := device.start(fields.Periodicity, device.poll); err != nil {
 		return nil, err
@@ -28,6 +27,7 @@ func NewRohanAir(deps Deps, fields models.DeviceFields, tuyaID string, tuyaKey s
 	return device, nil
 }
 
+// Stop ends the reading
 func (device *RohanAir) Stop() {
 	device.stop()
 }

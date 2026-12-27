@@ -41,6 +41,7 @@ type st1820Component struct {
 
 const st1820TargetID = 202 // number:202
 
+// ErrTargetOutOfRange is returned by SetTargetTemperature for a temperature the thermostat does not take
 var ErrTargetOutOfRange = errors.New("target temperature out of range")
 
 // refreshDelay is the wait between setting the target temperature and reading the tags again
@@ -52,9 +53,9 @@ type ST1820 struct {
 	poller
 }
 
+// NewST1820 builds the device and starts reading it
 func NewST1820(deps Deps, fields models.DeviceFields) (*ST1820, error) {
 	device := &ST1820{DeviceFields: fields}
-	device.Type = "Starlight ST1820"
 	device.init(deps, fields.ID)
 	if err := device.start(fields.Periodicity, device.poll); err != nil {
 		return nil, err
@@ -62,6 +63,7 @@ func NewST1820(deps Deps, fields models.DeviceFields) (*ST1820, error) {
 	return device, nil
 }
 
+// Stop ends the reading
 func (device *ST1820) Stop() {
 	device.stop()
 }
@@ -101,7 +103,7 @@ func (device *ST1820) poll(ctx context.Context) {
 		slog.Error("st1820: reading the components failed", "device", device.Name, "host", device.URL, "err", err)
 		return
 	}
-	slog.Info("st1820: components", "device", device.Name, "host", device.URL, "components", components)
+	slog.Debug("st1820: components", "device", device.Name, "host", device.URL, "components", components)
 
 	now := time.Now()
 	for _, tag := range device.tags {

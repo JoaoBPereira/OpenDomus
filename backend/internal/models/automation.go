@@ -14,6 +14,7 @@ type Automation struct {
 	Graph   AutomationGraph `json:"graph"`
 }
 
+// AutomationGraph is the nodes of an automation and the connections between them
 type AutomationGraph struct {
 	Nodes []AutomationNode `json:"nodes"`
 	Edges []AutomationEdge `json:"edges"`

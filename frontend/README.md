@@ -126,6 +126,9 @@ npm run dev      # dev server on http://localhost:3007, reachable from the LAN
 npm start        # dev server on http://localhost:3000
 npm run build    # production build in dist/ (bundle report in dist/stats.html)
 npm run preview  # serve the production build locally
+npm run lint     # ESLint
+npm run type-check
+npm run format   # Prettier
 ```
 
 The build uses relative paths, so `dist/` can be served from any folder (the

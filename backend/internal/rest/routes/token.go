@@ -11,6 +11,7 @@ type Auth struct {
 	secret []byte
 }
 
+// NewAuth builds an Auth that signs with the secret
 func NewAuth(secret string) *Auth {
 	return &Auth{secret: []byte(secret)}
 }
@@ -21,6 +22,7 @@ type TokenPayload struct {
 	Role     string
 }
 
+// CreateToken signs a token for the user
 func (auth *Auth) CreateToken(payload TokenPayload, validFor time.Duration) (string, error) {
 	now := time.Now()
 	claims := jwt.MapClaims{
@@ -32,6 +34,7 @@ func (auth *Auth) CreateToken(payload TokenPayload, validFor time.Duration) (str
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(auth.secret)
 }
 
+// VerifyToken checks the signature and the expiry
 func (auth *Auth) VerifyToken(token string) (*TokenPayload, error) {
 	claims := jwt.MapClaims{}
 	_, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) {

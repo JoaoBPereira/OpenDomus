@@ -5,13 +5,23 @@ package parse
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// Float accepts numbers, numeric strings, booleans (1/0) and json.Number
+// Float accepts numbers, numeric strings, booleans (1/0) and json.Number. NaN and the infinities are
+// rejected: they cannot be written as JSON.
 func Float(value any) (float64, error) {
+	number, err := toFloat(value)
+	if err == nil && (math.IsNaN(number) || math.IsInf(number, 0)) {
+		return 0, fmt.Errorf("not a finite number: %v", value)
+	}
+	return number, err
+}
+
+func toFloat(value any) (float64, error) {
 	switch typed := value.(type) {
 	case float64:
 		return typed, nil
@@ -68,6 +78,33 @@ func Bool(value any) bool {
 		number, err := Float(value)
 		return err == nil && number != 0
 	}
+}
+
+// Unix times from this number on are milliseconds: as seconds it is the year 5138, as milliseconds 1973
+const firstMilliseconds = 1e11
+
+// Timestamp reads the time sent with a value: a date (see Date), Unix seconds or Unix milliseconds,
+// as a number or as text. A missing one is now. A time before 1970 or after the year 5138 is an
+// error: a year of more than four digits cannot be written as JSON.
+func Timestamp(value any) (time.Time, error) {
+	text := strings.TrimSpace(String(value))
+	if text == "" {
+		return time.Now(), nil
+	}
+	if number, err := Float(value); err == nil {
+		if number < firstMilliseconds {
+			number *= 1000
+		}
+		if number < 0 || number >= firstMilliseconds*1000 {
+			return time.Time{}, fmt.Errorf("timestamp out of range: %q", text)
+		}
+		return time.UnixMilli(int64(number)), nil
+	}
+	date, err := Date(text)
+	if err == nil && date.Unix() < 0 {
+		return time.Time{}, fmt.Errorf("timestamp out of range: %q", text)
+	}
+	return date, err
 }
 
 // Date parses the timestamp formats the project receives (ISO 8601 and "YYYY-MM-DD HH:MM:SS").

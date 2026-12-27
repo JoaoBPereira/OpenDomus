@@ -29,6 +29,16 @@ const kamereonAPIKeyDefault = "YjkKtHmGfaceeuExUDKGxrLZGGvtVS0J"
 const gigyaPendingTwoFactorAuthentication = 403101
 const jwtExpirationSeconds = 900
 
+// The wait after a rejected login doubles from the first to the second one: Renault locks the
+// account when a wrong password keeps coming
+const (
+	loginRetryMin = 15 * time.Minute
+	loginRetryMax = 24 * time.Hour
+)
+
+// ErrLogin is returned while the account cannot be logged in
+var ErrLogin = errors.New("renault login failed")
+
 // EndpointVersions lists the Kamereon car-adapter endpoints and the API version each one uses
 var EndpointVersions = map[string]int{
 	"battery-status":    2,
@@ -48,6 +58,7 @@ var EndpointVersions = map[string]int{
 //   cockpit:        totalMileage (km), fuelAutonomy (km), fuelQuantity (l)
 //   location:       gpsLatitude, gpsLongitude, lastUpdateTime
 
+// Vehicle is a car of the account
 type Vehicle struct {
 	VIN                string `json:"vin"`
 	Brand              string `json:"brand,omitempty"`
@@ -61,6 +72,7 @@ type GigyaError struct {
 	Message string
 }
 
+// Error implements error
 func (gigyaError *GigyaError) Error() string {
 	return gigyaError.Message
 }
@@ -78,8 +90,11 @@ type Client struct {
 	jwtExpiresAt time.Time
 	personID     string
 	accountID    string
+	loginWait    time.Duration // after the last rejected login; 0 when the last one worked
+	loginAt      time.Time     // no login before this time
 }
 
+// NewClient builds the client; it logs in on the first request
 func NewClient(cfg config.Renault, http *httpclient.Client) *Client {
 	if cfg.Country == "" {
 		cfg.Country = "PT"
@@ -93,6 +108,7 @@ func NewClient(cfg config.Renault, http *httpclient.Client) *Client {
 	return &Client{cfg: cfg, http: http}
 }
 
+// Vehicles lists the cars of the account
 func (client *Client) Vehicles(ctx context.Context) ([]Vehicle, error) {
 	accountID, err := client.getAccountID(ctx)
 	if err != nil {
@@ -186,16 +202,21 @@ func (client *Client) kamereonGet(ctx context.Context, requestURL string, retry 
 
 func (client *Client) getAccountID(ctx context.Context) (string, error) {
 	client.mutex.Lock()
-	accountID := client.accountID
+	accountID, personID := client.accountID, client.personID
 	client.mutex.Unlock()
 	if accountID != "" {
 		return accountID, nil
 	}
 
-	if _, err := client.getJWT(ctx); err != nil { // ensures personID
-		return "", err
+	if personID == "" {
+		if _, err := client.getJWT(ctx); err != nil { // sets personID
+			return "", err
+		}
+		client.mutex.Lock()
+		personID = client.personID
+		client.mutex.Unlock()
 	}
-	person, err := client.kamereonGet(ctx, kamereonURL+"/commerce/v1/persons/"+client.personID, true)
+	person, err := client.kamereonGet(ctx, kamereonURL+"/commerce/v1/persons/"+personID, true)
 	if err != nil {
 		return "", err
 	}
@@ -223,10 +244,11 @@ func (client *Client) getAccountID(ctx context.Context) (string, error) {
 		return "", errors.New("no MYRENAULT account found for this user")
 	}
 
+	accountID = parse.String(account["accountId"])
 	client.mutex.Lock()
-	client.accountID = parse.String(account["accountId"])
+	client.accountID = accountID
 	client.mutex.Unlock()
-	return client.accountID, nil
+	return accountID, nil
 }
 
 // ---------------- Gigya ----------------
@@ -277,23 +299,34 @@ func (client *Client) requestJWT(ctx context.Context) (string, error) {
 		return "", err
 	}
 	client.jwt = parse.String(response["id_token"])
+	if client.jwt == "" {
+		return "", errors.New("id_token not found in the Gigya answer")
+	}
 	client.jwtExpiresAt = time.Now().Add(jwtExpirationSeconds * time.Second)
 	return client.jwt, nil
 }
 
 func (client *Client) login(ctx context.Context) error {
 	if client.cfg.Username == "" || client.cfg.Password == "" {
-		return errors.New("username and password are required")
+		return fmt.Errorf("%w: username and password are required", ErrLogin)
+	}
+	if time.Now().Before(client.loginAt) {
+		return fmt.Errorf("%w: the last one was rejected, not trying again before %s", ErrLogin, client.loginAt.Format(time.DateTime))
 	}
 
 	response, err := client.gigyaPost(ctx, "accounts.login", map[string]string{"loginID": client.cfg.Username, "password": client.cfg.Password})
 	if err != nil {
 		var gigyaError *GigyaError
-		if errors.As(err, &gigyaError) && gigyaError.Code == gigyaPendingTwoFactorAuthentication {
-			return errors.New("Renault account requires two-factor authentication (email code), which is not supported yet")
+		if errors.As(err, &gigyaError) {
+			client.loginWait = min(max(2*client.loginWait, loginRetryMin), loginRetryMax)
+			client.loginAt = time.Now().Add(client.loginWait)
+			if gigyaError.Code == gigyaPendingTwoFactorAuthentication {
+				err = errors.New("the account requires two-factor authentication (email code), which is not supported yet")
+			}
 		}
-		return err
+		return fmt.Errorf("%w: %w", ErrLogin, err)
 	}
+	client.loginWait = 0
 	client.loginToken = parse.String(path(response, "sessionInfo", "cookieValue"))
 	if client.loginToken == "" {
 		return errors.New("login_token not found in Gigya login response")

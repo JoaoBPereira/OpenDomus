@@ -41,6 +41,7 @@ var tuyaPrefix = []byte{0x00, 0x00, 0x55, 0xaa}
 var tuyaSuffix = []byte{0x00, 0x00, 0xaa, 0x55}
 var tuyaUDPKey = md5.Sum([]byte("yGAdlopoPVldABfn"))
 
+// NewTuya builds the device
 func NewTuya(id string, key string) *Tuya {
 	return &Tuya{ID: id, Key: key}
 }
@@ -112,6 +113,7 @@ func (device *Tuya) listenForBroadcasts(port string, encrypted bool, found chan<
 	}
 }
 
+// Connect opens the connection to the device
 func (device *Tuya) Connect() error {
 	if device.IP == "" {
 		return errors.New("device IP is unknown, call Find() first")
@@ -124,6 +126,7 @@ func (device *Tuya) Connect() error {
 	return nil
 }
 
+// Disconnect closes the connection
 func (device *Tuya) Disconnect() {
 	if device.connection != nil {
 		device.connection.Close()

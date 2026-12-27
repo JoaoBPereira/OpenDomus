@@ -4,8 +4,9 @@
   import { getLatestTagValueFloat, getPowerConsumptionNearTimestamp, getTagValueFloatTimeSeries, type TagValueTimeSeries } from '../../services/api';
   import { TAG_POWER_TOTAL, TAG_POWER_ID_NAMES } from '../../constants/tagIds';
 
+  import { ramp, rgb } from '../../colors';
   import Modal from '../ui/Modal.vue';
-  import { PowerData } from '../../models';
+  import type { PowerData } from '../../models';
 
   import PowerBarChartKHH from './PowerBarChartKHH.vue';
 
@@ -35,19 +36,7 @@
 
   // ── Load colours ──────────────────────────────────────────────────────
   // Teal up to 600 W, blending to amber at 1.2 kW, then to orange-red at 2 kW and above.
-  function loadColor(power: number) {
-    if (power <= 600) return rgb(TEAL);
-    if (power <= 1200) return rgb(mix(TEAL, AMBER, (power - 600) / 600));
-    return rgb(mix(AMBER, RED, Math.min((power - 1200) / 800, 1)));
-  }
-
-  function mix(from: number[], to: number[], amount: number) {
-    return from.map((channel, index) => Math.round(channel + (to[index] - channel) * amount));
-  }
-
-  function rgb([red, green, blue]: number[]) {
-    return `rgb(${red}, ${green}, ${blue})`;
-  }
+  const loadColor = (power: number) => rgb(ramp(power, [600, 1200, 2000], [TEAL, AMBER, RED]));
 
   // ── Last-hour data ────────────────────────────────────────────────────
   const minuteStart = (time: number) => Math.floor(time / MINUTE) * MINUTE;
@@ -112,22 +101,15 @@
     ]);
 
     windowEnd.value = now;
-    if (latest.status === 'fulfilled') {
+    if (latest.status === 'fulfilled' && latest.value) {
       current.value = { power: Number(latest.value.value), time: Date.parse(latest.value.timestamp ?? latest.value.time) };
     }
     if (rows.status === 'fulfilled') {
-      // The API returns 0 instead of an empty list when there is no data.
-      series.value = Array.isArray(rows.value) ? rows.value : [];
+      series.value = rows.value;
     }
   };
 
   // ── Per-device breakdown for a clicked minute ─────────────────────────
-  const getGradient = (percent: number): string => {
-    const g = percent < 50 ? 255 : Math.floor(255 - ((percent * 2 - 100) * 255) / 100);
-    const r = percent > 50 ? 255 : Math.floor((percent * 2 * 255) / 100);
-    return `rgb(${r}, ${g}, 0)`;
-  };
-
   const clickOnBar = (bar: MinuteBar) => {
     if (bar.power === undefined) return;
     getPowerConsumptionNearTimestamp(new Date(bar.time).toISOString())
@@ -146,11 +128,8 @@
         json.forEach((element) => {
           if (element.value !== null && element.value > 0) {
             powerData.push({
-              time: new Date(element.time).getTime(),
               power: Math.round(element.value),
               name: TAG_POWER_ID_NAMES[element.tag.id] ?? element.tag.name,
-              percentage: (element.value / totalPower) * 100,
-              color: getGradient((element.value / totalPower) * 100),
               tagId: element.tag.id,
             });
           }
@@ -162,11 +141,8 @@
 
         if (unknownPower > 0) {
           powerData.push({
-            time: new Date(houseCurrentWatts.time).getTime(),
             power: Math.round(unknownPower),
             name: 'unknown',
-            percentage: (unknownPower / totalPower) * 100,
-            color: getGradient((unknownPower / totalPower) * 100),
             tagId: 0,
           });
         }
@@ -184,7 +160,7 @@
   };
 
   onMounted(() => {
-    fetchData();
+    void fetchData();
     intervalId = window.setInterval(fetchData, 30000);
   });
 

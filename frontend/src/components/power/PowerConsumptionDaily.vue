@@ -1,8 +1,9 @@
 <script setup lang="ts">
-  import { computed, onMounted, ref } from 'vue';
+  import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
   import Modal from '../../components/ui/Modal.vue';
-  import { getKwh, startOfDay, startOfMonth } from './powerEnergy';
+  import { ramp, rgb } from '../../colors';
+  import { ENERGY_REFRESH, getKwh, startOfDay, startOfMonth } from './powerEnergy';
 
   const props = defineProps<{
     name: string;
@@ -13,6 +14,7 @@
     homeMonthKwh?: number;
   }>();
 
+  const EMPTY = '\u2014';
   const baseUrl = import.meta.env.BASE_URL;
 
   const TEAL = [79, 195, 161];
@@ -21,13 +23,17 @@
   // Share of the home's month: teal until 10%, amber at 25%, orange-red from 40%.
   const SHARE_STOPS = [10, 25, 40];
 
-  const thisDayKWH = ref(0);
-  const thisWeekKWH = ref(0);
-  const thisMonthKWH = ref(0);
-  const lastDayKWH = ref(0);
-  const lastWeekKWH = ref(0);
-  const lastMonthKWH = ref(0);
+  const thisDayKWH = ref<number>();
+  const thisWeekKWH = ref<number>();
+  const thisMonthKWH = ref<number>();
+  const lastDayKWH = ref<number>();
+  const lastWeekKWH = ref<number>();
+  const lastMonthKWH = ref<number>();
   const showDialog = ref(false);
+
+  let intervalId: number | undefined;
+  // The day the finished periods were loaded on; they only change when the day does.
+  let finishedLoadedOn: number | undefined;
 
   const fetchData = async () => {
     const today = startOfDay();
@@ -45,30 +51,26 @@
     const lastMonth = new Date(thisMonth);
     lastMonth.setMonth(lastMonth.getMonth() - 1);
 
-    thisDayKWH.value = await getKwh(props.tagId, props.scale, today);
-    lastDayKWH.value = await getKwh(props.tagId, props.scale, yesterday, today);
-    thisWeekKWH.value = await getKwh(props.tagId, props.scale, monday);
-    lastWeekKWH.value = await getKwh(props.tagId, props.scale, lastMonday, monday);
-    thisMonthKWH.value = await getKwh(props.tagId, props.scale, thisMonth);
-    lastMonthKWH.value = await getKwh(props.tagId, props.scale, lastMonth, thisMonth);
+    try {
+      thisDayKWH.value = await getKwh(props.tagId, props.scale, today);
+      thisWeekKWH.value = await getKwh(props.tagId, props.scale, monday);
+      thisMonthKWH.value = await getKwh(props.tagId, props.scale, thisMonth);
+
+      if (finishedLoadedOn === today.getTime()) return;
+      lastDayKWH.value = await getKwh(props.tagId, props.scale, yesterday, today);
+      lastWeekKWH.value = await getKwh(props.tagId, props.scale, lastMonday, monday);
+      lastMonthKWH.value = await getKwh(props.tagId, props.scale, lastMonth, thisMonth);
+      finishedLoadedOn = today.getTime();
+    } catch (error) {
+      console.error(`Error loading the energy of ${props.name}:`, error);
+    }
   };
 
   // ── Share of the home ─────────────────────────────────────────────────
-  function mix(from: number[], to: number[], amount: number) {
-    return from.map((channel, index) => Math.round(channel + (to[index] - channel) * amount));
-  }
-
-  function shareColor(share: number) {
-    const [warm, amber, hot] = SHARE_STOPS;
-    let color = TEAL;
-    if (share >= hot) color = RED;
-    else if (share >= amber) color = mix(AMBER, RED, (share - amber) / (hot - amber));
-    else if (share > warm) color = mix(TEAL, AMBER, (share - warm) / (amber - warm));
-    return `rgb(${color.join(', ')})`;
-  }
+  const shareColor = (share: number) => rgb(ramp(share, SHARE_STOPS, [TEAL, AMBER, RED]));
 
   const share = computed(() => {
-    if (!props.homeMonthKwh) return undefined;
+    if (!props.homeMonthKwh || thisMonthKWH.value === undefined) return undefined;
     return Math.min(Math.max((thisMonthKWH.value / props.homeMonthKwh) * 100, 0), 100);
   });
 
@@ -78,26 +80,30 @@
     return { width: `${share.value}%`, background: color, color };
   });
 
-  const formatCost = (kwh: number) => (kwh * props.priceKwh).toFixed(2);
+  const formatKwh = (kwh?: number) => kwh?.toFixed(2) ?? EMPTY;
+  const formatCost = (kwh?: number) => (kwh === undefined ? EMPTY : (kwh * props.priceKwh).toFixed(2));
 
   function closeDialog() {
     showDialog.value = false;
   }
 
   onMounted(() => {
-    fetchData();
+    void fetchData();
+    intervalId = window.setInterval(fetchData, ENERGY_REFRESH);
   });
+
+  onBeforeUnmount(() => clearInterval(intervalId));
 </script>
 
 <template>
   <div class="powerConsumptionDailyMain">
-    <button type="button" class="card" :aria-label="`${name}: ${thisDayKWH.toFixed(2)} kWh today. Show details`" @click="showDialog = true">
+    <button type="button" class="card" :aria-label="`${name}: ${formatKwh(thisDayKWH)} kWh today. Show details`" @click="showDialog = true">
       <span class="today">
         <img class="icon" :src="`${baseUrl}icons/${tagId}.svg`" :alt="name" />
         <span class="todayReading">
           <span class="label">Today</span>
           <span class="todayKwh">
-            {{ thisDayKWH.toFixed(2) }}
+            {{ formatKwh(thisDayKWH) }}
             <small>kWh</small>
           </span>
           <span class="todayCost">
@@ -113,11 +119,11 @@
         <span class="columnHead">&euro;</span>
 
         <span class="label">Week</span>
-        <span class="kwh">{{ thisWeekKWH.toFixed(2) }}</span>
+        <span class="kwh">{{ formatKwh(thisWeekKWH) }}</span>
         <span class="cost">{{ formatCost(thisWeekKWH) }}</span>
 
         <span class="label">Month</span>
-        <span class="kwh">{{ thisMonthKWH.toFixed(2) }}</span>
+        <span class="kwh">{{ formatKwh(thisMonthKWH) }}</span>
         <span class="cost">{{ formatCost(thisMonthKWH) }}</span>
       </span>
 
@@ -144,32 +150,32 @@
         <tbody>
           <tr>
             <td>Today</td>
-            <td>{{ thisDayKWH.toFixed(2) }}</td>
+            <td>{{ formatKwh(thisDayKWH) }}</td>
             <td>{{ formatCost(thisDayKWH) }}</td>
           </tr>
           <tr>
             <td>Yesterday</td>
-            <td>{{ lastDayKWH.toFixed(2) }}</td>
+            <td>{{ formatKwh(lastDayKWH) }}</td>
             <td>{{ formatCost(lastDayKWH) }}</td>
           </tr>
           <tr>
             <td>This Week</td>
-            <td>{{ thisWeekKWH.toFixed(2) }}</td>
+            <td>{{ formatKwh(thisWeekKWH) }}</td>
             <td>{{ formatCost(thisWeekKWH) }}</td>
           </tr>
           <tr>
             <td>Last Week</td>
-            <td>{{ lastWeekKWH.toFixed(2) }}</td>
+            <td>{{ formatKwh(lastWeekKWH) }}</td>
             <td>{{ formatCost(lastWeekKWH) }}</td>
           </tr>
           <tr>
             <td>This Month</td>
-            <td>{{ thisMonthKWH.toFixed(2) }}</td>
+            <td>{{ formatKwh(thisMonthKWH) }}</td>
             <td>{{ formatCost(thisMonthKWH) }}</td>
           </tr>
           <tr>
             <td>Last Month</td>
-            <td>{{ lastMonthKWH.toFixed(2) }}</td>
+            <td>{{ formatKwh(lastMonthKWH) }}</td>
             <td>{{ formatCost(lastMonthKWH) }}</td>
           </tr>
         </tbody>

@@ -20,55 +20,16 @@ type DeviceFields struct {
 	Config      string `json:"config"`
 }
 
+// Fields makes every device that embeds DeviceFields implement Device
 func (fields *DeviceFields) Fields() *DeviceFields {
 	return fields
 }
 
-// PowerDevice is a device with a relay and power meters
+// PowerDevice is a device with a relay
 type PowerDevice interface {
 	Device
-	CurrentPowerTag() *Tag
-	CurrentPower() TagValue
-	TotalPower() TagValue
 	// RelayOn reports whether relay 0 is on; the error says when the status is unknown
 	RelayOn(ctx context.Context) (bool, error)
-	TurnOn(ctx context.Context)
-	TurnOff(ctx context.Context)
-}
-
-// PowerDeviceFields is embedded by the power devices: the tags of the current and total power meters
-type PowerDeviceFields struct {
-	DeviceFields
-	CurrentTag *Tag `json:"-"`
-	TotalTag   *Tag `json:"-"`
-}
-
-// SetPowerTags picks the currentPower and totalPower tags out of the tags of the device
-func (fields *PowerDeviceFields) SetPowerTags(tags []*Tag) {
-	for _, tag := range tags {
-		switch tag.Type {
-		case "currentPower":
-			fields.CurrentTag = tag
-		case "totalPower":
-			fields.TotalTag = tag
-		}
-	}
-}
-
-func (fields *PowerDeviceFields) CurrentPowerTag() *Tag {
-	return fields.CurrentTag
-}
-
-func (fields *PowerDeviceFields) CurrentPower() TagValue {
-	if fields.CurrentTag == nil {
-		return nil
-	}
-	return fields.CurrentTag.GetLatestValue()
-}
-
-func (fields *PowerDeviceFields) TotalPower() TagValue {
-	if fields.TotalTag == nil {
-		return nil
-	}
-	return fields.TotalTag.GetLatestValue()
+	TurnOn(ctx context.Context) error
+	TurnOff(ctx context.Context) error
 }

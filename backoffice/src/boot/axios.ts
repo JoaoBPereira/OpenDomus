@@ -50,6 +50,9 @@ export default defineBoot(({ app, router }) => {
           // ignore
         }
       }
+      // Say what the server answered instead of "Request failed with status code 400"
+      const message = error?.response?.data?.message;
+      if (message) error.message = message;
       return Promise.reject(error as Error);
     }
   );

@@ -34,10 +34,9 @@ type Renault struct {
 	vin    string
 }
 
+// NewRenault builds the device and starts reading it
 func NewRenault(deps Deps, fields models.DeviceFields, client *renault.Client) (*Renault, error) {
 	device := &Renault{DeviceFields: fields, client: client, vin: strings.TrimSpace(fields.URL)}
-	device.Type = "Renault"
-	device.Enabled = true
 	device.init(deps, fields.ID)
 	if err := device.start(fields.Periodicity, device.poll); err != nil {
 		return nil, err
@@ -45,6 +44,7 @@ func NewRenault(deps Deps, fields models.DeviceFields, client *renault.Client) (
 	return device, nil
 }
 
+// Stop ends the reading
 func (device *Renault) Stop() {
 	device.stop()
 }
@@ -60,7 +60,7 @@ func (device *Renault) getVIN(ctx context.Context) (string, error) {
 	if len(vehicles) == 0 {
 		return "", errors.New("no vehicles found in the Renault account")
 	}
-	slog.Info("renault: vehicles in the account", "device", device.Name, "vehicles", vehicles)
+	slog.Debug("renault: vehicles in the account", "device", device.Name, "vehicles", vehicles)
 	device.vin = vehicles[0].VIN
 	return device.vin, nil
 }
@@ -99,9 +99,12 @@ func (device *Renault) poll(ctx context.Context) {
 		data, err := device.client.CarData(ctx, vin, endpoint)
 		if err != nil {
 			slog.Error("renault: request failed", "device", device.Name, "endpoint", endpoint, "err", err)
+			if errors.Is(err, renault.ErrLogin) {
+				return // the other endpoints would only add failed logins
+			}
 			continue
 		}
-		slog.Info("renault: answer", "device", device.Name, "endpoint", endpoint, "data", data)
+		slog.Debug("renault: answer", "device", device.Name, "endpoint", endpoint, "data", data)
 		for _, item := range tagsByEndpoint[endpoint] {
 			device.saveTag(ctx, item, data)
 		}

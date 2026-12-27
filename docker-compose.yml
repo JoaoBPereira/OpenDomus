@@ -5,6 +5,9 @@ services:
     container_name: opendomus
     env_file:
       - .env
+    environment:
+      # Local time of the timer automations and of the daily cleanup
+      TZ: ${TZ:-Europe/Lisbon}
     ports:
       - "8082:80"
       - "4000:4000"

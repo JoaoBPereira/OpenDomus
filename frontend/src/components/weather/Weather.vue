@@ -132,7 +132,7 @@
   });
 
   onMounted(() => {
-    fetchWeather();
+    void fetchWeather();
     intervalId = window.setInterval(fetchWeather, 60 * 60 * 1000);
   });
 

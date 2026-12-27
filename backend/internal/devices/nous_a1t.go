@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -27,22 +28,21 @@ type tasmotaPower struct {
 
 // NousA1T is a Nous A1T plug running the Tasmota firmware
 type NousA1T struct {
-	models.PowerDeviceFields
+	models.DeviceFields
 	poller
 }
 
+// NewNousA1T builds the device and starts reading it
 func NewNousA1T(deps Deps, fields models.DeviceFields) (*NousA1T, error) {
-	device := &NousA1T{PowerDeviceFields: models.PowerDeviceFields{DeviceFields: fields}}
-	device.Type = "NOUS A1T"
-	device.Enabled = true
+	device := &NousA1T{DeviceFields: fields}
 	device.init(deps, fields.ID)
-	device.SetPowerTags(device.tags)
 	if err := device.start(fields.Periodicity, device.poll); err != nil {
 		return nil, err
 	}
 	return device, nil
 }
 
+// Stop ends the reading
 func (device *NousA1T) Stop() {
 	device.stop()
 }
@@ -54,7 +54,7 @@ func (device *NousA1T) poll(ctx context.Context) {
 		slog.Error("nous a1t: status request failed", "device", device.Name, "host", device.URL, "err", err)
 		return
 	}
-	slog.Info("nous a1t: status", "device", device.Name, "host", device.URL, "body", string(body))
+	slog.Debug("nous a1t: status", "device", device.Name, "host", device.URL, "body", string(body))
 
 	var status tasmotaStatus8
 	if err := json.Unmarshal(body, &status); err != nil {
@@ -78,12 +78,13 @@ func (device *NousA1T) poll(ctx context.Context) {
 	}
 }
 
+// RelayOn implements models.PowerDevice
 func (device *NousA1T) RelayOn(ctx context.Context) (bool, error) {
 	body, _, err := device.deps.HTTP.Get(ctx, "http://"+device.URL+"/cm?cmnd=Power")
 	if err != nil {
 		return false, err
 	}
-	slog.Info("nous a1t: relay status", "device", device.Name, "host", device.URL, "body", string(body))
+	slog.Debug("nous a1t: relay status", "device", device.Name, "host", device.URL, "body", string(body))
 
 	var power tasmotaPower
 	if err := json.Unmarshal(body, &power); err != nil || power.POWER == "" {
@@ -92,19 +93,21 @@ func (device *NousA1T) RelayOn(ctx context.Context) (bool, error) {
 	return strings.EqualFold(power.POWER, "ON"), nil
 }
 
-func (device *NousA1T) TurnOn(ctx context.Context) {
-	device.switchRelay(ctx, "On")
+// TurnOn implements models.PowerDevice
+func (device *NousA1T) TurnOn(ctx context.Context) error {
+	return device.switchRelay(ctx, "On")
 }
 
-func (device *NousA1T) TurnOff(ctx context.Context) {
-	device.switchRelay(ctx, "Off")
+// TurnOff implements models.PowerDevice
+func (device *NousA1T) TurnOff(ctx context.Context) error {
+	return device.switchRelay(ctx, "Off")
 }
 
-func (device *NousA1T) switchRelay(ctx context.Context, state string) {
+func (device *NousA1T) switchRelay(ctx context.Context, state string) error {
 	body, _, err := device.deps.HTTP.Get(ctx, "http://"+device.URL+"/cm?cmnd=Power%20"+state)
 	if err != nil {
-		slog.Error("nous a1t: switching the relay failed", "device", device.Name, "host", device.URL, "state", state, "err", err)
-		return
+		return fmt.Errorf("switching the relay %s: %w", state, err)
 	}
 	slog.Info("nous a1t: relay switched", "device", device.Name, "host", device.URL, "state", state, "body", string(body))
+	return nil
 }

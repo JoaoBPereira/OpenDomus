@@ -22,7 +22,14 @@
     const tomorrow = new Date(props.now);
     tomorrow.setDate(tomorrow.getDate() + 1);
     const events = [times.value, sunTimes(tomorrow, lat, lon)]
-      .flatMap((day) => (day ? [{ kind: 'rise' as const, at: day.sunrise }, { kind: 'set' as const, at: day.sunset }] : []))
+      .flatMap((day) =>
+        day
+          ? [
+              { kind: 'rise' as const, at: day.sunrise },
+              { kind: 'set' as const, at: day.sunset },
+            ]
+          : [],
+      )
       .filter((event) => event.at > props.now)
       .slice(0, 2);
     // Polar day or night: no events, show both rows empty.

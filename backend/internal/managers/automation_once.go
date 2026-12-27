@@ -89,7 +89,8 @@ func (manager *AutomationsManager) runOneTime(running *runningAutomation, done *
 	}
 }
 
-// runStep runs the actions connected to the timer; false when one failed
+// runStep runs the actions connected to the timer, except those that worked on an earlier try; false
+// when one failed
 func (manager *AutomationsManager) runStep(running *runningAutomation, timer *models.AutomationNode) bool {
 	log := slog.With("run", newRunID())
 	succeeded := true
@@ -98,9 +99,15 @@ func (manager *AutomationsManager) runStep(running *runningAutomation, timer *mo
 			continue
 		}
 		for _, node := range running.Graph.Nodes {
-			if node.ID == edge.To && manager.runAction(log.With("node", node.ID), node, running.Name+": "+manager.nodeName(node)) != nil {
-				succeeded = false
+			key := timer.ID + "/" + node.ID
+			if node.ID != edge.To || running.ran[key] {
+				continue
 			}
+			if manager.runAction(log.With("node", node.ID), node, running.Name+": "+manager.nodeName(node)) != nil {
+				succeeded = false
+				continue
+			}
+			running.ran[key] = true
 		}
 	}
 	return succeeded

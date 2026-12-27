@@ -1,5 +1,7 @@
 import { getPowerConsumption } from '../../services/api';
 
+export const ENERGY_REFRESH = 5 * 60 * 1000;
+
 // Energy meters report in watt-minutes (Wm), watt-hours (Wh) or kWh.
 export function toKwh(value: number, scale: string) {
   if (scale === 'Wm') return value / 60 / 1000;

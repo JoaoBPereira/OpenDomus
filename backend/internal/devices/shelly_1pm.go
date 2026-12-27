@@ -16,15 +16,15 @@ type shelly1PMStatus struct {
 	} `json:"ext_temperature"`
 }
 
+// Shelly1PM is a Shelly 1 PM relay with its external temperature sensors
 type Shelly1PM struct {
 	models.DeviceFields
 	poller
 }
 
+// NewShelly1PM builds the device and starts reading it
 func NewShelly1PM(deps Deps, fields models.DeviceFields) (*Shelly1PM, error) {
 	device := &Shelly1PM{DeviceFields: fields}
-	device.Type = "Shelly 1 PM"
-	device.Enabled = true
 	device.init(deps, fields.ID)
 	if err := device.start(fields.Periodicity, device.poll); err != nil {
 		return nil, err
@@ -32,6 +32,7 @@ func NewShelly1PM(deps Deps, fields models.DeviceFields) (*Shelly1PM, error) {
 	return device, nil
 }
 
+// Stop ends the reading
 func (device *Shelly1PM) Stop() {
 	device.stop()
 }
@@ -42,7 +43,7 @@ func (device *Shelly1PM) poll(ctx context.Context) {
 		slog.Error("shelly 1pm: status request failed", "device", device.Name, "host", device.URL, "err", err)
 		return
 	}
-	slog.Info("shelly 1pm: status", "device", device.Name, "host", device.URL, "body", string(body))
+	slog.Debug("shelly 1pm: status", "device", device.Name, "host", device.URL, "body", string(body))
 
 	var status shelly1PMStatus
 	if err := json.Unmarshal(body, &status); err != nil {

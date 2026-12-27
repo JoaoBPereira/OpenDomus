@@ -1,50 +1,64 @@
 <script setup lang="ts">
-  import { onMounted, ref } from 'vue';
-  import { getTags, Tag } from '../../services/api';
+  import { onBeforeUnmount, onMounted, ref } from 'vue';
+  import { getTags, type Tag } from '../../services/api';
   import { TAG_ENERGY_TOTAL } from '../../constants/tagIds';
   import PowerConsumptionDaily from './PowerConsumptionDaily.vue';
-  import { getKwh, startOfMonth } from './powerEnergy';
+  import { ENERGY_REFRESH, getKwh, startOfMonth } from './powerEnergy';
 
   const config = Config;
 
-  const dataPowerTags = ref<Tag[]>([]);
+  const meters = ref<{ tag: Tag; scale: string }[]>([]);
   const homeMonthKwh = ref<number>();
 
-  // Tag configs arrive as JSON strings.
-  function parseConfig(tag: Tag) {
-    if (typeof tag.config !== 'string') return tag;
+  let intervalId: number | undefined;
+
+  // Tag configs arrive as JSON strings. undefined: not an energy meter, or a broken config.
+  function scaleOf(tag: Tag) {
     try {
-      tag.config = JSON.parse(tag.config);
+      const emeter = (JSON.parse(tag.config) as { Emeter?: { scale?: string } } | null)?.Emeter;
+      return emeter && (emeter.scale ?? 'kWh');
     } catch (error) {
       console.error('Failed to parse tag config for tag:', tag, error);
+      return undefined;
     }
-    return tag;
   }
 
-  const fetchInitialData = async () => {
-    const tags = await getTags();
-    const filteredTags = tags
-      .filter((tag) => tag.displayIn.includes('PowerConsumptionStats'))
-      .map(parseConfig)
-      .sort((a, b) => a.id - b.id);
-    dataPowerTags.value = filteredTags;
+  const fetchData = async () => {
+    try {
+      const tags = await getTags();
+      meters.value = tags
+        .filter((tag) => tag.displayIn.includes('PowerConsumptionStats'))
+        .sort((a, b) => a.id - b.id)
+        .flatMap((tag) => {
+          const scale = scaleOf(tag);
+          return scale ? [{ tag, scale }] : [];
+        });
 
-    const homeTag = tags.find((tag) => tag.id === TAG_ENERGY_TOTAL);
-    const scale = (homeTag?.config as any)?.Emeter?.scale;
-    if (scale) homeMonthKwh.value = await getKwh(TAG_ENERGY_TOTAL, scale, startOfMonth());
+      const homeTag = tags.find((tag) => tag.id === TAG_ENERGY_TOTAL);
+      const scale = homeTag && scaleOf(homeTag);
+      if (scale) homeMonthKwh.value = await getKwh(TAG_ENERGY_TOTAL, scale, startOfMonth());
+    } catch (error) {
+      console.error('Error loading the energy meters:', error);
+    }
   };
 
   onMounted(() => {
-    fetchInitialData();
+    void fetchData();
+    intervalId = window.setInterval(fetchData, ENERGY_REFRESH);
   });
+
+  onBeforeUnmount(() => clearInterval(intervalId));
 </script>
 
 <template>
-  <div style="display: flex; width: 98vw; height: 100%; gap: 1vw; margin-left: 1vw; margin-right: 1vw">
-    <div style="flex: 1; min-width: 0" v-for="tag in dataPowerTags" :key="tag.id">
-      <PowerConsumptionDaily :name="tag.name" :tag-id="tag.id" :price-kwh="config.priceKwh" :scale="tag.config.Emeter.scale" :home-month-kwh="tag.id === TAG_ENERGY_TOTAL ? undefined : homeMonthKwh" />
-    </div>
+  <div v-for="{ tag, scale } in meters" :key="tag.id" class="meter">
+    <PowerConsumptionDaily :name="tag.name" :tag-id="tag.id" :price-kwh="config.priceKwh" :scale="scale" :home-month-kwh="tag.id === TAG_ENERGY_TOTAL ? undefined : homeMonthKwh" />
   </div>
 </template>
 
-<style lang="scss" scoped></style>
+<style lang="scss" scoped>
+  .meter {
+    flex: 1;
+    min-width: 0;
+  }
+</style>

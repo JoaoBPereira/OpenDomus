@@ -64,6 +64,10 @@
   // Today as yyyy-mm-dd in local time (the Swedish locale formats dates that way).
   const today = () => new Date().toLocaleDateString('sv-SE');
   const chartTagId = ref('');
+  // Shown instead of the chart when there is nothing to draw.
+  const NO_DATA = 'No data in this period.';
+  const LOAD_ERROR = 'Error loading the chart.';
+  const chartMessage = ref('');
   const chartRange = ref<[string, string]>(['', '']);
 
   // Loads the line chart for the picked day (local midnight to midnight) or the last 24 hours.
@@ -73,9 +77,15 @@
     (selectedDay.value ? to : from).setDate(to.getDate() + (selectedDay.value ? 1 : -1));
     chartRange.value = [from.toISOString(), to.toISOString()];
 
-    const json = await getTagValueFloat(chartTagId.value, ...chartRange.value);
-    // The server answers "0" instead of an empty list.
-    lineData.value = (Array.isArray(json) ? json : []).map((element) => ({ value: element.value, date: new Date(element.time) }));
+    try {
+      const json = await getTagValueFloat(chartTagId.value, ...chartRange.value);
+      lineData.value = json.map((element) => ({ value: element.value, date: new Date(element.time) }));
+      chartMessage.value = json.length ? '' : NO_DATA;
+    } catch (error) {
+      console.error('Error loading the chart:', error);
+      lineData.value = [];
+      chartMessage.value = LOAD_ERROR;
+    }
   }
 
   const lineOption = computed(() => ({
@@ -191,14 +201,20 @@
     const hoursPrevious24 = new Date();
     hoursPrevious24.setDate(hoursPrevious24.getDate() - 1);
 
-    const json = await getTagValueFloatTimeSeries(tagId, hoursPrevious24.toISOString(), now.toISOString(), 5);
-    json.forEach((element) => {
-      tempValuesAvg.push({ value: element.avg_value, date: new Date(element.bucket) });
-      tempValuesMax.push({ value: element.max_value, date: new Date(element.bucket) });
-      tempValuesMin.push({ value: element.min_value, date: new Date(element.bucket) });
-    });
+    try {
+      const json = await getTagValueFloatTimeSeries(tagId, hoursPrevious24.toISOString(), now.toISOString(), 5);
+      json.forEach((element) => {
+        tempValuesAvg.push({ value: element.avg_value, date: new Date(element.bucket) });
+        tempValuesMax.push({ value: element.max_value, date: new Date(element.bucket) });
+        tempValuesMin.push({ value: element.min_value, date: new Date(element.bucket) });
+      });
+      chartMessage.value = json.length ? '' : NO_DATA;
+    } catch (error) {
+      console.error('Error loading the chart:', error);
+      chartMessage.value = LOAD_ERROR;
+    }
 
-    if (lowerLimit === 0 && upperLimit === 0) {
+    if (lowerLimit === 0 && upperLimit === 0 && tempValuesAvg.length) {
       const allValues = [...tempValuesAvg, ...tempValuesMax, ...tempValuesMin];
       const valuesOnly = allValues.map((v) => v.value);
       const calculatedLowerLimit = Math.min(...valuesOnly) * 0.9;
@@ -227,8 +243,8 @@
     showDialog.value = false;
   }
 
-  provide(openChartKey, openChart);
-  provide(openChartTimeSeriesKey, openChartTimeSeries);
+  provide(openChartKey, (...args) => void openChart(...args));
+  provide(openChartTimeSeriesKey, (tagId, title, lowerLimit, upperLimit) => void openChartTimeSeries(tagId, title, lowerLimit, upperLimit));
 </script>
 
 <template>
@@ -300,7 +316,8 @@
           <input ref="dayInput" v-model="selectedDay" type="date" tabindex="-1" aria-hidden="true" @change="loadLine" />
         </div>
         <button type="button" :aria-expanded="expanded === 'chart'" @click="expanded = 'chart'">Battery</button>
-        <VChart v-if="expanded === 'chart'" class="accordionPanel" :option="lineOption" autoresize />
+        <p v-if="chartMessage && expanded === 'chart'" class="chartMessage" role="status">{{ chartMessage }}</p>
+        <VChart v-else-if="expanded === 'chart'" class="accordionPanel" :option="lineOption" autoresize />
         <button type="button" :aria-expanded="expanded === 'map'" @click="expanded = 'map'">Location</button>
         <!-- The key remounts the map when the period changes. -->
         <LocationMap
@@ -314,19 +331,14 @@
           :battery="lineData"
         />
       </div>
-      <div v-else style="width: 100%; height: 100%">
-        <VChart v-if="chartType === 0" :option="lineOption" autoresize style="width: 100%; height: 100%" />
-        <VChart v-else :option="scatterOption" autoresize style="width: 100%; height: 100%" />
-      </div>
+      <p v-else-if="chartMessage" class="chartMessage" role="status">{{ chartMessage }}</p>
+      <VChart v-else-if="chartType === 0" :option="lineOption" autoresize />
+      <VChart v-else :option="scatterOption" autoresize />
     </Modal>
   </div>
 </template>
 
-<style lang="scss">
-  body {
-    background-color: #000000;
-  }
-
+<style lang="scss" scoped>
   // On desktop the page is exactly one screen tall: the energy cards at the
   // bottom take whatever height the rows above leave. On mobile it scrolls.
   .mainContainer {
@@ -366,8 +378,9 @@
   // On mobile the gate and car share a row, and the PC card and the thermostat each get their own row below.
   .outsideContainer {
     display: flex;
-    margin-top: 0.5vh;
     height: 16vh;
+    gap: 0.25vw;
+    margin: 0.5vh 0.5vw 0 0.5vw;
 
     @include mobile {
       flex-wrap: wrap;
@@ -415,6 +428,7 @@
       flex: 1;
       display: flex;
       justify-content: center;
+      min-width: 0;
 
       @include mobile {
         order: 4;
@@ -494,11 +508,16 @@
     }
   }
 
+  .chartMessage {
+    color: #ffffff;
+  }
+
   .powerConsumptionStatsContainer {
     flex: 1 1 0;
     min-height: 0;
-    margin-top: 0.5vh;
-    margin-bottom: 0.5vh;
+    display: flex;
+    gap: 0.25vw;
+    margin: 0.5vh 0.5vw 0 0.5vw;
     @include mobile {
       display: none;
     }

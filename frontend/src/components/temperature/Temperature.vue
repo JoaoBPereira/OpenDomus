@@ -34,7 +34,7 @@
   };
 
   onMounted(() => {
-    fetchData();
+    void fetchData();
     intervalId = window.setInterval(fetchData, 60000);
   });
 

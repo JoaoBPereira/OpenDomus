@@ -48,7 +48,7 @@
   // Rooms that fail to load are left out of the average instead of blanking it.
   const fetchAverage = async () => {
     const results = await Promise.allSettled(sensorRooms.map((room) => getLatestTagValueFloat(room.tagId!)));
-    roomValues.value = results.flatMap((result) => (result.status === 'fulfilled' && Number.isFinite(result.value.value) ? [result.value.value] : []));
+    roomValues.value = results.flatMap((result) => (result.status === 'fulfilled' && result.value ? [result.value.value] : []));
   };
 
   async function toggleMenu() {
@@ -62,7 +62,7 @@
 
   function logOff() {
     clearJwt();
-    router.push('/login');
+    void router.push('/login');
   }
 
   function onDocumentClick(event: MouseEvent) {
@@ -74,7 +74,7 @@
   }
 
   onMounted(() => {
-    fetchAverage();
+    void fetchAverage();
     fetchTimer = window.setInterval(fetchAverage, 60000);
     clockTimer = window.setInterval(() => (now.value = new Date()), 1000);
     document.addEventListener('click', onDocumentClick);

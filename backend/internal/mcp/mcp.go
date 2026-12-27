@@ -3,7 +3,9 @@ package mcp
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -12,31 +14,39 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"od/internal/managers"
-	"od/internal/models"
-	"od/internal/postgres"
+	"od/internal/parse"
 )
+
+// sessionTimeout closes the sessions of the clients that left without saying so
+const sessionTimeout = time.Hour
 
 // Server holds the MCP server and the HTTP handler that manages its sessions (Mcp-Session-Id header)
 type Server struct {
-	token   string // empty: no authentication
+	token   string // empty: /mcp is not served
 	tags    *managers.TagsManager
 	devices *managers.DevicesManager
-	db      *postgres.DB
 	server  *mcpsdk.Server
 	handler *mcpsdk.StreamableHTTPHandler
 }
 
-func New(token string, tags *managers.TagsManager, devices *managers.DevicesManager, db *postgres.DB) *Server {
-	s := &Server{token: token, tags: tags, devices: devices, db: db}
+// New builds the server
+func New(token string, tags *managers.TagsManager, devices *managers.DevicesManager) *Server {
+	s := &Server{token: token, tags: tags, devices: devices}
 	s.server = s.newServer()
-	s.handler = mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return s.server }, nil)
+	s.handler = mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return s.server }, &mcpsdk.StreamableHTTPOptions{SessionTimeout: sessionTimeout})
 	return s
 }
 
-// Mount serves the POST, GET and DELETE requests of /mcp on the mux
+// Mount serves the POST, GET and DELETE requests of /mcp on the mux. Without a token it serves
+// nothing: /mcp shows where the house is and whether somebody is home.
 func (s *Server) Mount(mux *http.ServeMux) {
+	if s.token == "" {
+		slog.Warn("mcp server off, set MCP_AUTH_TOKEN to use it")
+		return
+	}
+	expected := []byte("Bearer " + s.token)
 	mux.HandleFunc("/mcp", func(response http.ResponseWriter, request *http.Request) {
-		if s.token != "" && request.Header.Get("Authorization") != "Bearer "+s.token {
+		if subtle.ConstantTimeCompare([]byte(request.Header.Get("Authorization")), expected) != 1 {
 			response.Header().Set("Content-Type", "application/json; charset=utf-8")
 			response.WriteHeader(http.StatusUnauthorized)
 			response.Write([]byte(`{"error":"Unauthorized"}`))
@@ -47,6 +57,7 @@ func (s *Server) Mount(mux *http.ServeMux) {
 	slog.Info("mcp server mounted", "path", "/mcp")
 }
 
+// Close ends the sessions, whose open streams would hold up the shutdown of the HTTP server
 func (s *Server) Close() {
 	for session := range s.server.Sessions() {
 		if err := session.Close(); err != nil {
@@ -54,6 +65,9 @@ func (s *Server) Close() {
 		}
 	}
 }
+
+// maxHistoryRows is the most values one tool answer holds
+const maxHistoryRows = 1000
 
 // Inputs of the tools. The jsonschema tags are the parameter descriptions shown to the client.
 
@@ -72,13 +86,6 @@ type tagHistoryBetweenDatesInput struct {
 	To    string `json:"to" jsonschema:"End datetime in ISO 8601 format (e.g. 2026-01-31T23:59:59Z)"`
 }
 
-// tagHistoryRow is a row of the history queries (SELECT tag_id, value, time FROM tagvaluefloat)
-type tagHistoryRow struct {
-	TagID int       `json:"tag_id" db:"tag_id"`
-	Value float64   `json:"value" db:"value"`
-	Time  time.Time `json:"time" db:"time"`
-}
-
 func textResult(text string) *mcpsdk.CallToolResult {
 	return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: text}}}
 }
@@ -89,6 +96,18 @@ func jsonResult(value any) *mcpsdk.CallToolResult {
 		return textResult(fmt.Sprint(value))
 	}
 	return textResult(string(text))
+}
+
+// toolError is what the client is told; a cause that is not the fault of the request stays in the log
+func toolError(err error, tagID int) error {
+	switch {
+	case errors.Is(err, managers.ErrNotFound):
+		return fmt.Errorf("tag with id %d not found", tagID)
+	case errors.Is(err, managers.ErrInvalid):
+		return err
+	}
+	slog.Error("mcp: tool failed", "tag", tagID, "err", err)
+	return errors.New("the request failed, see the server log")
 }
 
 // noInput is the schema of the tools without parameters: the SDK default omits "properties", which strict clients reject
@@ -129,14 +148,9 @@ func (s *Server) newServer() *mcpsdk.Server {
 		Title:       "Get Tag Latest Value",
 		Description: "Returns the most recent in-memory value for a specific tag.",
 	}, func(ctx context.Context, request *mcpsdk.CallToolRequest, input tagLatestValueInput) (*mcpsdk.CallToolResult, any, error) {
-		var tag *models.Tag
-		for _, candidate := range s.tags.Tags() {
-			if candidate.ID == input.TagID {
-				tag = candidate
-			}
-		}
-		if tag == nil {
-			return textResult(fmt.Sprintf("Tag with id %d not found.", input.TagID)), nil, nil
+		tag, err := s.tags.Tag(ctx, input.TagID)
+		if err != nil {
+			return nil, nil, toolError(err, input.TagID)
 		}
 		return jsonResult(map[string]any{"id": tag.ID, "name": tag.Name, "latestTagValue": tag.GetLatestValue()}), nil, nil
 	})
@@ -151,12 +165,14 @@ func (s *Server) newServer() *mcpsdk.Server {
 			limit = 10
 		}
 		if limit < 1 || limit > 100 {
-			return textResult("limit must be between 1 and 100"), nil, nil
+			return nil, nil, errors.New("limit must be between 1 and 100")
 		}
-		var rows []tagHistoryRow
-		err := s.db.QueryInto(ctx, &rows, "SELECT tag_id, value, time FROM public.tagvaluefloat WHERE tag_id = $1 ORDER BY time DESC LIMIT $2", input.TagID, limit)
+		if _, err := s.tags.Tag(ctx, input.TagID); err != nil {
+			return nil, nil, toolError(err, input.TagID)
+		}
+		rows, err := s.tags.TagValueFloatHistory(ctx, input.TagID, limit, 0)
 		if err != nil {
-			return textResult("Error querying tag history: " + err.Error()), nil, nil
+			return nil, nil, toolError(err, input.TagID)
 		}
 		return jsonResult(rows), nil, nil
 	})
@@ -164,12 +180,22 @@ func (s *Server) newServer() *mcpsdk.Server {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "get_tag_history_between_dates",
 		Title:       "Get Tag History Between Dates",
-		Description: "Returns float values for a specific tag between two dates.",
+		Description: "Returns float values for a specific tag between two dates (max 1000; ask for a shorter range when there are more).",
 	}, func(ctx context.Context, request *mcpsdk.CallToolRequest, input tagHistoryBetweenDatesInput) (*mcpsdk.CallToolResult, any, error) {
-		var rows []tagHistoryRow
-		err := s.db.QueryInto(ctx, &rows, "SELECT tag_id, value, time FROM public.tagvaluefloat WHERE tag_id = $1 AND time >= $2 AND time <= $3 ORDER BY time ASC", input.TagID, input.From, input.To)
+		from, err := parse.Date(input.From)
 		if err != nil {
-			return textResult("Error querying tag history: " + err.Error()), nil, nil
+			return nil, nil, errors.New("from must be a date in ISO 8601 format")
+		}
+		to, err := parse.Date(input.To)
+		if err != nil {
+			return nil, nil, errors.New("to must be a date in ISO 8601 format")
+		}
+		if _, err := s.tags.Tag(ctx, input.TagID); err != nil {
+			return nil, nil, toolError(err, input.TagID)
+		}
+		rows, err := s.tags.TagValueFloatRange(ctx, input.TagID, from, to, maxHistoryRows)
+		if err != nil {
+			return nil, nil, toolError(err, input.TagID)
 		}
 		return jsonResult(rows), nil, nil
 	})
