@@ -21,6 +21,9 @@
   const target = ref<number>();
   const heating = ref(false);
   const disabled = ref(false);
+  // Locked until asked otherwise, so a stray tap changes nothing.
+  const locked = ref(true);
+  const blocked = computed(() => disabled.value || locked.value);
   const hourNow = ref<number>();
   // The target of each hour of today, and of the first one of tomorrow
   const schedule = ref<(number | null)[]>(Array(25).fill(null));
@@ -34,6 +37,8 @@
   let deviceHost = '';
   // The backend reads the thermostat again a few seconds after a change.
   const REFRESH_AFTER_SAVE = 6000;
+  const LOCK_AFTER = 30000;
+  let lockTimer: number | undefined;
   let intervalId: number | undefined;
   let targetTimer: number | undefined;
   let refreshTimer: number | undefined;
@@ -77,7 +82,7 @@
   });
 
   const hours = computed(() => schedule.value.slice(0, 24).map((temperature, hour) => overrides.value[hour] ?? temperature));
-  const canToggle = (hour: number) => !disabled.value && hourNow.value !== undefined && hour >= hourNow.value && schedule.value[hour] !== null;
+  const canToggle = (hour: number) => !blocked.value && hourNow.value !== undefined && hour >= hourNow.value && schedule.value[hour] !== null;
   const hourLabel = (hour: number, temperature: number | null) => `${pad(hour)}:00 -> ${pad(hour + 1)}:00\n${temperature === null ? 'not set' : `${temperature}°`}${hour in overrides.value ? ', changed by hand' : ''}`;
   const pad = (hour: number) => hour.toString().padStart(2, '0');
 
@@ -177,7 +182,20 @@
     save(() => setTargetTemperature(deviceId.value!, temperature));
   }
 
+  // Every change starts the wait again, and a slide is never cut short.
+  function unlock() {
+    locked.value = false;
+    clearTimeout(lockTimer);
+    lockTimer = window.setTimeout(() => (sliding ? unlock() : lock()), LOCK_AFTER);
+  }
+
+  function lock() {
+    locked.value = true;
+    clearTimeout(lockTimer);
+  }
+
   function editTarget(temperature: number) {
+    unlock();
     edits++;
     saveFailed.value = false;
     target.value = Math.min(Math.max(temperature, min), max);
@@ -231,6 +249,7 @@
 
   function toggleHour(hour: number) {
     if (!canToggle(hour)) return;
+    unlock();
     saveTarget();
     edits++;
     saveFailed.value = false;
@@ -248,6 +267,7 @@
   onBeforeUnmount(() => {
     clearInterval(intervalId);
     clearTimeout(refreshTimer);
+    clearTimeout(lockTimer);
     saveTarget();
   });
 </script>
@@ -272,10 +292,17 @@
         <span class="reading" :style="colorStyle(current)">{{ format(current) }}<sup>°</sup></span>
         <span v-if="difference" class="difference" :class="{ below: difference.below, above: difference.above }">{{ difference.text }}</span>
       </div>
+
+      <button type="button" class="lock" :class="{ unlocked: !locked }" :disabled="disabled" :title="locked ? 'Unlock' : 'Lock'" :aria-label="locked ? 'Unlock the controls' : 'Lock the controls'" @click="locked ? unlock() : lock()">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="5" y="11" width="14" height="10" rx="2" />
+          <path :d="locked ? 'M8 11V7a4 4 0 0 1 8 0v4' : 'M8 11V7a4 4 0 0 1 7.8-1.2'" />
+        </svg>
+      </button>
     </header>
 
     <div class="target">
-      <button type="button" class="step" aria-label="Lower the target" :disabled="disabled || deviceId === undefined || target === undefined || target <= min" @click="changeTarget(-STEP)">
+      <button type="button" class="step" aria-label="Lower the target" :disabled="blocked || deviceId === undefined || target === undefined || target <= min" @click="changeTarget(-STEP)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
       </button>
 
@@ -292,7 +319,7 @@
             :max="max"
             :step="STEP"
             :value="target ?? min"
-            :disabled="disabled || deviceId === undefined || target === undefined"
+            :disabled="blocked || deviceId === undefined || target === undefined"
             @input="slideTarget"
             @change="endSlide"
             @pointerup="endSlide"
@@ -305,7 +332,7 @@
         </div>
       </div>
 
-      <button type="button" class="step" aria-label="Raise the target" :disabled="disabled || deviceId === undefined || target === undefined || target >= max" @click="changeTarget(STEP)">
+      <button type="button" class="step" aria-label="Raise the target" :disabled="blocked || deviceId === undefined || target === undefined || target >= max" @click="changeTarget(STEP)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
       </button>
     </div>
@@ -390,7 +417,7 @@
 
   header {
     display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    grid-template-columns: 1fr auto 1fr auto;
     align-items: start;
     gap: 8px;
   }
@@ -524,6 +551,37 @@
     &:focus-visible {
       outline: 2px solid #ffffff;
       outline-offset: 2px;
+    }
+  }
+
+  .lock {
+    position: relative;
+    border: 0;
+    background: none;
+    color: $muted;
+
+    &.unlocked {
+      color: $orange;
+    }
+
+    // A larger touch area than the icon.
+    &::after {
+      content: '';
+      position: absolute;
+      inset: -10px;
+    }
+
+    svg {
+      display: block;
+      height: 16cqh;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+
+      @include mobile {
+        height: 24px;
+      }
     }
   }
 

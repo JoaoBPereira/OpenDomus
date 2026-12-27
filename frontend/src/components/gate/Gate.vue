@@ -327,7 +327,7 @@
     min-height: 0;
 
     @include mobile {
-      width: 46vw;
+      width: 96vw;
     }
   }
 

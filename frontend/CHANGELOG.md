@@ -11,6 +11,8 @@ All notable changes to the frontend dashboard are listed here.
   - Target with − / + in 0.5° steps, and a bar from 10° to 25°. Drag the bar to change the target; it is sent after the release.
   - 24-hour schedule of today, read from the automations: a timer connected to an HTTP request that calls `Number.Set` (id 202) on the thermostat. Tap an hour to change it once: to 23° (high), or to 13° (low) when it is already at 23° or more. Tap it again to cancel. The change is an automation that deletes itself.
   - The whole card is grayed out, and its buttons blocked, while the thermostat is disabled.
+  - The target and the schedule are locked against stray taps. The padlock in the top right unlocks them, and they lock again 30 seconds after the last change.
+  - Click Enabled / Disabled under the name to see when it changed, in the same window as the gate's history (now shared, `components/ui/StateHistory.vue`).
 - **PC card** (`components/pc/PcStats.vue`), placed after the gate. One panel per chip, CPU and GPU:
   - Circular temperature gauge (20–100 °C) with the reading in the middle.
   - Load as a large % above a 20-segment bar that lights left to right (teal → amber → orange-red); the last lit segment glows.

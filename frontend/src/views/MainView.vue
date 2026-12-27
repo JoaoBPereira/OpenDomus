@@ -382,7 +382,7 @@
       min-width: 0;
 
       @include mobile {
-        order: 4;
+        order: 1;
         flex: 0 0 100%;
       }
     }
@@ -392,6 +392,11 @@
       display: flex;
       justify-content: center;
       min-width: 0;
+
+      @include mobile {
+        order: 2;
+        flex: 0 0 100%;
+      }
     }
 
     .outsidePcContainer {
@@ -410,7 +415,11 @@
       flex: 1;
       display: flex;
       justify-content: center;
-      min-width: 0;
+
+      @include mobile {
+        order: 4;
+        flex: 0 0 100%;
+      }
     }
   }
 

@@ -122,7 +122,7 @@
     cursor: pointer;
 
     @include mobile {
-      width: 46vw;
+      width: 96vw;
       padding: 1vh 3vw 2vh;
       border-width: 0.1vh;
       border-radius: 1vh;
