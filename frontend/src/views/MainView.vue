@@ -193,37 +193,7 @@
       flex: 1;
       display: flex;
       justify-content: center;
-
-      @include mobile {
-        order: 4;
-        flex: 0 0 100%;
-      }
-    }
-  }
-
-  // The open panel takes the height the two headers leave.
-  .accordion {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    height: 100%;
-
-    .dayPicker {
-      flex: 0 0 auto;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      position: relative;
-
-      button {
-        padding: 4px 8px;
-        border: 1px solid #444444;
-        border-radius: 4px;
-        background: #1a1a1a;
-        color: #ffffff;
-        font: inherit;
-        cursor: pointer;
-      }
+      min-width: 0;
 
       @include mobile {
         order: 4;
