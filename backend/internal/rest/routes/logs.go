@@ -2,7 +2,6 @@ package routes
 
 import (
 	"fmt"
-	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -42,7 +41,7 @@ func (h *Handlers) registerLogs(mux *http.ServeMux) {
 
 		var counts []postgres.CountRow
 		if err := h.DB.QueryInto(request.Context(), &counts, "SELECT COUNT(*) AS total FROM public.log "+where, filters...); err != nil {
-			SendError(response, err, "", "Error fetching logs: "+err.Error())
+			SendError(response, err, "", "Error fetching logs.")
 			return
 		}
 		total := 0
@@ -53,18 +52,10 @@ func (h *Handlers) registerLogs(mux *http.ServeMux) {
 		var rows []logRow
 		dataQuery := fmt.Sprintf("SELECT * FROM public.log %s ORDER BY date DESC LIMIT $%d OFFSET $%d", where, len(filters)+1, len(filters)+2)
 		if err := h.DB.QueryInto(request.Context(), &rows, dataQuery, append(filters, count, offset)...); err != nil {
-			SendError(response, err, "", "Error fetching logs: "+err.Error())
+			SendError(response, err, "", "Error fetching logs.")
 			return
 		}
 
-		SendJSON(response, http.StatusOK, models.PaginatedResult{
-			Rows: rows,
-			Meta: models.PaginationMeta{
-				Total:  total,
-				Offset: offset,
-				Count:  count,
-				Pages:  max(0, int(math.Ceil(float64(total-offset)/float64(count)))),
-			},
-		})
+		SendJSON(response, http.StatusOK, models.NewPaginatedResult(rows, total, offset, count))
 	}))
 }

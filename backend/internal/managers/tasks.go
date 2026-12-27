@@ -2,7 +2,7 @@ package managers
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"log/slog"
 	"net/url"
 	"time"
@@ -13,57 +13,43 @@ import (
 	"od/internal/schedule"
 )
 
-// TasksManager runs the house automations: the gate alarm and the P1/P2 plug rule every 10
-// seconds, the hot water check at 19:30 and the cleanup at 01:00
+// TasksManager runs the daily cleanup of the database at 01:00
 type TasksManager struct {
-	cfg     *config.Config
-	db      *postgres.DB
-	tags    *TagsManager
-	devices *DevicesManager
-	http    *httpclient.Client
-
-	jobs              []*schedule.Job
-	gateLastAlertTime time.Time
+	db   *postgres.DB
+	tags *TagsManager
+	job  *schedule.Job
 }
 
-func NewTasksManager(cfg *config.Config, db *postgres.DB, tags *TagsManager, devices *DevicesManager, http *httpclient.Client) *TasksManager {
-	return &TasksManager{cfg: cfg, db: db, tags: tags, devices: devices, http: http}
+// NewTasksManager builds the manager
+func NewTasksManager(db *postgres.DB, tags *TagsManager) *TasksManager {
+	return &TasksManager{db: db, tags: tags}
 }
 
-// jobTimeout bounds one run of a job
-const jobTimeout = time.Minute
+// jobTimeout bounds one action of an automation, maintenanceTimeout the whole cleanup
+const (
+	jobTimeout         = time.Minute
+	maintenanceTimeout = 30 * time.Minute
+)
 
+// Start schedules the cleanup
 func (manager *TasksManager) Start() error {
-	jobs := []struct {
-		expression string
-		run        func(ctx context.Context)
-	}{
-		{"00 01 * * *", manager.maintenance},
+	job, err := schedule.New("0 1 * * *", manager.maintenance)
+	if err != nil {
+		return err
 	}
-	for _, job := range jobs {
-		run := job.run
-		scheduled, err := schedule.New(job.expression, func() {
-			ctx, cancel := context.WithTimeout(context.Background(), jobTimeout)
-			defer cancel()
-			run(ctx)
-		})
-		if err != nil {
-			manager.Stop()
-			return err
-		}
-		manager.jobs = append(manager.jobs, scheduled)
-	}
+	manager.job = job
 	return nil
 }
 
+// Stop ends the cleanups, also the one that is running
 func (manager *TasksManager) Stop() {
-	for _, job := range manager.jobs {
-		job.Cancel()
-	}
-	manager.jobs = nil
+	manager.job.Stop()
+	manager.job = nil
 }
 
 func (manager *TasksManager) maintenance(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, maintenanceTimeout)
+	defer cancel()
 	slog.Info("maintenance job started")
 	manager.cleanLogTable(ctx)
 	if err := manager.tags.DeleteExpiredTagValues(ctx); err != nil {
@@ -82,21 +68,13 @@ func (manager *TasksManager) cleanLogTable(ctx context.Context) {
 	slog.Info("log table cleaned", "rows", deleted)
 }
 
-// sendWhatsApp sends the text in the background through callmebot
-func sendWhatsApp(cfg *config.Config, client *httpclient.Client, text string) {
+// sendWhatsApp sends the text through callmebot
+func sendWhatsApp(ctx context.Context, cfg *config.Config, client *httpclient.Client, text string) error {
 	whatsApp := cfg.WhatsApp
 	if whatsApp.Phone == "" || whatsApp.APIKey == "" {
-		slog.Error("whatsapp: WHATSAPP_PHONE and WHATSAPP_API_KEY are required")
-		return
+		return errors.New("WHATSAPP_PHONE and WHATSAPP_API_KEY are required")
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_, status, err := client.Get(ctx, fmt.Sprintf("https://api.callmebot.com/whatsapp.php?phone=%s&text=%s&apikey=%s", whatsApp.Phone, url.QueryEscape(text), whatsApp.APIKey))
-		if err != nil {
-			slog.Error("whatsapp: sending failed", "err", err)
-			return
-		}
-		slog.Info("whatsapp: sent", "status", status)
-	}()
+	query := url.Values{"phone": {whatsApp.Phone}, "text": {text}, "apikey": {whatsApp.APIKey}}
+	_, _, err := client.Get(ctx, "https://api.callmebot.com/whatsapp.php?"+query.Encode())
+	return err
 }

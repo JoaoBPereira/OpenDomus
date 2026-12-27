@@ -1,3 +1,24 @@
+<script lang="ts">
+  // Shared by every map, so one opened while the script is still loading waits for the same load.
+  let mapsReady: Promise<void> | undefined;
+
+  // Adds the Maps JavaScript API script once. With loading=async the API is ready when it calls
+  // the callback, not when the script has loaded.
+  const loadMaps = (key: string) =>
+    (mapsReady ??= new Promise<void>((resolve, reject) => {
+      window.googleMapsReady = () => resolve();
+      const script = document.createElement('script');
+      script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&loading=async&callback=googleMapsReady`;
+      script.onerror = () => {
+        // The next map tries again.
+        mapsReady = undefined;
+        script.remove();
+        reject(new Error('Google Maps failed to load'));
+      };
+      document.head.append(script);
+    }));
+</script>
+
 <script setup lang="ts">
   import { onMounted, ref } from 'vue';
 
@@ -30,30 +51,13 @@
   const embedUrl = ref<string>();
   const message = ref('Loading...');
 
-  // Adds the Maps JavaScript API script once. With loading=async the API is ready when it calls
-  // the callback, not when the script has loaded.
-  const loadMaps = (key: string) =>
-    (window as any).google?.maps?.importLibrary
-      ? Promise.resolve()
-      : new Promise<void>((resolve, reject) => {
-          (window as any).googleMapsReady = () => resolve();
-          const script = document.createElement('script');
-          script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&loading=async&callback=googleMapsReady`;
-          script.onerror = () => reject(new Error('Google Maps failed to load'));
-          document.head.append(script);
-        });
-
   onMounted(async () => {
     try {
       const key = Config.googleMapsApiKey;
 
-      const [latest, history] = await Promise.all([getLatestTagValueLocation(props.tagId), key ? getTagValueLocation(props.tagId, props.from, props.to) : []]);
+      const [latest, points] = await Promise.all([getLatestTagValueLocation(props.tagId), key ? getTagValueLocation(props.tagId, props.from, props.to) : []]);
 
-      // The server answers "0" instead of an empty list.
-      const points = Array.isArray(history) ? history : [];
-      // The server answers latitude 0, longitude 0 when the tag has no location yet.
-      const known = latest.latitude || latest.longitude ? latest : undefined;
-      const pin = props.showLatest || !key ? known : points[points.length - 1];
+      const pin = props.showLatest || !key ? latest : points[points.length - 1];
       if (!pin) {
         message.value = 'No location available.';
         return;
@@ -67,20 +71,19 @@
 
       await loadMaps(key);
 
-      const maps = (window as any).google.maps;
-      const { Map, Polyline, InfoWindow } = await maps.importLibrary('maps');
-      const { Marker } = await maps.importLibrary('marker');
-      const { LatLngBounds, SymbolPath } = await maps.importLibrary('core');
+      const { Map, Polyline, InfoWindow } = await google.maps.importLibrary('maps');
+      const { Marker } = await google.maps.importLibrary('marker');
+      const { LatLngBounds, SymbolPath } = await google.maps.importLibrary('core');
 
       const position = { lat: pin.latitude, lng: pin.longitude };
       const path = points.map((point) => ({ lat: point.latitude, lng: point.longitude }));
 
       // maxZoom keeps fitBounds from zooming all the way in when the car has not moved.
-      const map = new Map(mapElement.value, { center: position, zoom: 15, maxZoom: 18, mapTypeId: 'hybrid' });
+      const map = new Map(mapElement.value!, { center: position, zoom: 15, maxZoom: 18, mapTypeId: 'hybrid' });
 
       // One popup shared by all markers: clicking a marker shows its time and battery.
       const popup = new InfoWindow();
-      const addMarker = (options: object, time: string) => {
+      const addMarker = (options: google.maps.MarkerOptions, time: string) => {
         const marker = new Marker({ map, ...options });
         marker.addListener('click', () => {
           const content = document.createElement('div');

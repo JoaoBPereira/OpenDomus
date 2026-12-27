@@ -1,6 +1,7 @@
 <script setup lang="ts">
   import { computed } from 'vue';
   import { sunTimes } from './sunTimes';
+  import { addDays, dayKey, formatTime } from '../../utils';
 
   const props = defineProps<{ now: Date }>();
 
@@ -14,15 +15,21 @@
   const R = 38;
   const EMPTY = '--:--';
 
-  const times = computed(() => sunTimes(props.now, lat, lon));
-  const format = (date?: Date) => date?.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) ?? EMPTY;
+  const today = computed(() => dayKey(props.now));
+  const times = computed(() => sunTimes(today.value, lat, lon));
+  const format = (date?: Date) => (date ? formatTime(date) : EMPTY);
 
   // The next two sun events, soonest first: sunset then tomorrow's sunrise at 13:00, tomorrow's sunrise then sunset at 23:00.
   const upcoming = computed<{ kind: 'rise' | 'set'; at?: Date }[]>(() => {
-    const tomorrow = new Date(props.now);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const events = [times.value, sunTimes(tomorrow, lat, lon)]
-      .flatMap((day) => (day ? [{ kind: 'rise' as const, at: day.sunrise }, { kind: 'set' as const, at: day.sunset }] : []))
+    const events = [times.value, sunTimes(addDays(today.value, 1), lat, lon)]
+      .flatMap((day) =>
+        day
+          ? [
+              { kind: 'rise' as const, at: day.sunrise },
+              { kind: 'set' as const, at: day.sunset },
+            ]
+          : [],
+      )
       .filter((event) => event.at > props.now)
       .slice(0, 2);
     // Polar day or night: no events, show both rows empty.
@@ -84,8 +91,6 @@
 <style lang="scss" scoped>
   $amber: #e0a33a;
   $red: #f0643c;
-  $muted: #8c93a6;
-  $text: #f4f4f8;
   $mono: 'JetBrains Mono', 'Fira Code', Consolas, 'Courier New', monospace;
 
   .sun {

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-  import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue';
+  import { computed, inject } from 'vue';
 
-  import { getTagValueBooleanHistory, getLatestTagValueFloat } from '../../services/api';
+  import { latestBoolean, latestFloat, liveTags } from '../../composables/liveData';
   import { openChartKey } from '../../composables/useOpenChart';
+  import { EMPTY } from '../../utils';
 
   const props = defineProps<{
     label: string;
@@ -13,23 +14,11 @@
 
   const openChart = inject(openChartKey)!;
 
-  const EMPTY = '\u2014';
   const SEGMENTS = 10;
 
-  const battery = ref<number>();
-  const pluggedIn = ref(false);
-
-  let intervalId: number | undefined;
-
-  const fetchData = () => {
-    getLatestTagValueFloat(props.batteryTagId).then((json) => {
-      battery.value = Number(json.value);
-    });
-
-    getTagValueBooleanHistory(props.plugTagId, 1).then((json) => {
-      pluggedIn.value = Boolean(json[0]?.value);
-    });
-  };
+  const battery = computed(() => latestFloat(props.batteryTagId)?.value);
+  const pluggedIn = computed(() => Boolean(latestBoolean(props.plugTagId)?.value));
+  const offline = liveTags.failed;
 
   // Any charge lights the first segment, matching the old display.
   const litSegments = computed(() => {
@@ -38,27 +27,16 @@
   });
 
   const batteryText = computed(() => (battery.value === undefined ? EMPTY : Math.round(battery.value).toString()));
-  const plugText = computed(() => (pluggedIn.value ? 'Plugged in' : 'Unplugged'));
+  const plugText = computed(() => (offline.value ? 'Offline' : pluggedIn.value ? 'Plugged in' : 'Unplugged'));
   const description = computed(() => `${props.label} battery ${batteryText.value}%. ${plugText.value}. Show chart`);
 
   function onCardClick() {
-    openChart(props.batteryTagId.toString(), props.label, 0, 100, props.locationTagId);
+    openChart(props.batteryTagId, props.label, 0, 100, props.locationTagId);
   }
-
-  onMounted(() => {
-    fetchData();
-    intervalId = window.setInterval(fetchData, 10000);
-  });
-
-  onBeforeUnmount(() => {
-    if (intervalId) {
-      clearInterval(intervalId);
-    }
-  });
 </script>
 
 <template>
-  <button type="button" class="carCard" :class="{ pluggedIn }" :aria-label="description" @click="onCardClick">
+  <button type="button" class="carCard" :class="{ pluggedIn, staleCard: offline }" :aria-label="description" @click="onCardClick">
     <h2>{{ label }}</h2>
 
     <span class="display">
@@ -90,10 +68,6 @@
 </template>
 
 <style lang="scss" scoped>
-  $card-bg: #101013;
-  $text: #f4f4f8;
-  $muted: #8c93a6;
-  $track: #1f2027;
   $charge: #9ccc85;
   $teal: #4fc3a1;
   $teal-light: #7ddcb4;

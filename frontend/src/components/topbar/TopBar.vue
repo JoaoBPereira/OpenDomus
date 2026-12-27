@@ -1,55 +1,45 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-  import router from '../../router';
-  import { getLatestTagValueFloat, getServerVersion } from '../../services/api';
-  import { clearJwt, getJwt } from '../../utils';
+  import { useRouter } from 'vue-router';
+  import { latestFloat, liveTags } from '../../composables/liveData';
+  import { usePolling } from '../../composables/usePolling';
+  import { getServerVersion } from '../../services/api';
+  import { clearJwt, EMPTY, formatTime, getJwt, jwtPayload, TIME_ZONE } from '../../utils';
   import { firstRooms, groundRooms, temperatureColor } from '../temperature/temperatureData';
   import SunArc from './SunArc.vue';
 
   // Same scale as the floor plans, so the average reads like a room tile.
   const MIN_TEMP = 16;
   const MAX_TEMP = 26;
-  const EMPTY = '—';
 
   // Kitchen shares the Living Room sensor and still counts as its own room.
   const sensorRooms = [...groundRooms, ...firstRooms].filter((room) => room.tagId);
 
+  const router = useRouter();
   const now = ref(new Date());
-  const roomValues = ref<number[]>([]);
   const menuOpen = ref(false);
   const serverVersion = ref(EMPTY);
   const menuRoot = ref<HTMLElement>();
 
-  const time = computed(() => now.value.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }));
+  const time = computed(() => formatTime(now.value));
   const date = computed(() => {
-    const weekday = now.value.toLocaleDateString('en-GB', { weekday: 'short' });
-    const dayMonth = now.value.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    const weekday = now.value.toLocaleDateString('en-GB', { timeZone: TIME_ZONE, weekday: 'short' });
+    const dayMonth = now.value.toLocaleDateString('en-GB', { timeZone: TIME_ZONE, day: 'numeric', month: 'short' });
     return `${weekday} ${dayMonth}`;
   });
 
   const average = computed(() => {
-    const values = roomValues.value;
+    if (liveTags.failed.value) return undefined;
+    // Rooms without a reading are left out.
+    const values = sensorRooms.flatMap((room) => latestFloat(room.tagId!)?.value ?? []);
     return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : undefined;
   });
   const averageText = computed(() => (average.value === undefined ? EMPTY : average.value.toFixed(1)));
   const averageStyle = computed(() => (average.value === undefined ? {} : { color: temperatureColor(average.value, MIN_TEMP, MAX_TEMP) }));
 
-  const username = computed(() => {
-    try {
-      return JSON.parse(atob(getJwt()!.split('.')[1])).username ?? EMPTY;
-    } catch {
-      return EMPTY;
-    }
-  });
+  const username = computed(() => jwtPayload(getJwt())?.username ?? EMPTY);
 
-  let clockTimer: number | undefined;
-  let fetchTimer: number | undefined;
-
-  // Rooms that fail to load are left out of the average instead of blanking it.
-  const fetchAverage = async () => {
-    const results = await Promise.allSettled(sensorRooms.map((room) => getLatestTagValueFloat(room.tagId!)));
-    roomValues.value = results.flatMap((result) => (result.status === 'fulfilled' && Number.isFinite(result.value.value) ? [result.value.value] : []));
-  };
+  usePolling(() => (now.value = new Date()), 1000);
 
   async function toggleMenu() {
     menuOpen.value = !menuOpen.value;
@@ -62,7 +52,7 @@
 
   function logOff() {
     clearJwt();
-    router.push('/login');
+    void router.push('/login');
   }
 
   function onDocumentClick(event: MouseEvent) {
@@ -74,16 +64,11 @@
   }
 
   onMounted(() => {
-    fetchAverage();
-    fetchTimer = window.setInterval(fetchAverage, 60000);
-    clockTimer = window.setInterval(() => (now.value = new Date()), 1000);
     document.addEventListener('click', onDocumentClick);
     document.addEventListener('keydown', onKeydown);
   });
 
   onBeforeUnmount(() => {
-    clearInterval(fetchTimer);
-    clearInterval(clockTimer);
     document.removeEventListener('click', onDocumentClick);
     document.removeEventListener('keydown', onKeydown);
   });
@@ -151,8 +136,6 @@
 <style lang="scss" scoped>
   $bar-bg: #101013;
   $border: #25252b;
-  $text: #f4f4f8;
-  $muted: #8c93a6;
   $mono: 'JetBrains Mono', 'Fira Code', Consolas, 'Courier New', monospace;
 
   .topBar {

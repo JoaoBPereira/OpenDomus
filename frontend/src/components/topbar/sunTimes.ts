@@ -7,11 +7,9 @@ const J2000 = 2451545;
 const toJulian = (date: Date) => date.getTime() / 86400000 + J1970;
 const fromJulian = (julian: number) => new Date((julian - J1970) * 86400000);
 
-// Returns undefined during polar day or polar night, when the sun does not cross the horizon.
-export function sunTimes(day: Date, lat: number, lon: number): { sunrise: Date; sunset: Date } | undefined {
-  // Local noon picks the right calendar day whatever the time and the timezone.
-  const noon = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 12);
-  const n = Math.round(toJulian(noon) - J2000 - 0.0009 + lon / 360);
+// day is yyyy-mm-dd. Returns undefined during polar day or polar night, when the sun does not cross the horizon.
+export function sunTimes(day: string, lat: number, lon: number): { sunrise: Date; sunset: Date } | undefined {
+  const n = Math.round(toJulian(new Date(`${day}T12:00:00Z`)) - J2000 - 0.0009 + lon / 360);
   const meanSolarNoon = n + 0.0009 - lon / 360;
   const anomaly = ((357.5291 + 0.98560028 * meanSolarNoon) % 360) * RAD;
   const center = 1.9148 * Math.sin(anomaly) + 0.02 * Math.sin(2 * anomaly) + 0.0003 * Math.sin(3 * anomaly);

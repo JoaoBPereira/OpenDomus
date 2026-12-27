@@ -20,10 +20,9 @@ type SNZB02D struct {
 	client mqtt.Client
 }
 
+// NewSNZB02D builds the device and starts reading it
 func NewSNZB02D(deps Deps, fields models.DeviceFields) *SNZB02D {
 	device := &SNZB02D{DeviceFields: fields, deps: deps, tags: deps.Tags.TagsByDeviceID(fields.ID)}
-	device.Type = "ZigBee2MQTT"
-	device.Enabled = true
 	device.connect()
 	return device
 }
@@ -63,7 +62,7 @@ func (device *SNZB02D) onMessage(client mqtt.Client, message mqtt.Message) {
 		return
 	}
 	payload := string(message.Payload())
-	slog.Info("snzb02d: status received", "device", device.Name, "topic", device.Config, "payload", payload)
+	slog.Debug("snzb02d: status received", "device", device.Name, "topic", device.Config, "payload", payload)
 
 	var data map[string]any
 	if err := json.Unmarshal(message.Payload(), &data); err != nil {
@@ -97,6 +96,7 @@ func (device *SNZB02D) findTag(tagType string) *models.Tag {
 	return nil
 }
 
+// Stop ends the reading
 func (device *SNZB02D) Stop() {
 	if device.client != nil {
 		device.client.Disconnect(250)

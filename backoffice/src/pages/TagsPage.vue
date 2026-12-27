@@ -14,6 +14,10 @@ const route = useRoute();
 const router = useRouter();
 const selectedTagId = ref<number | null>(null);
 
+// The only ones the server accepts
+const valueTypeOptions = ['tagvaluefloat', 'tagvalueboolean', 'tagvaluelocation'];
+const valueStorageOptions = ['insert', 'update'];
+
 // Dialog state
 const showDialog = ref(false);
 const dialogMode = ref<'create' | 'edit'>('create');
@@ -430,16 +434,18 @@ function openTagValues(tag: Tag) {
 
           <q-input v-model="dialogForm.type" label="Type" outlined dense class="q-mb-md" />
 
-          <q-input
+          <q-select
             v-model="dialogForm.valueType"
+            :options="valueTypeOptions"
             label="Value Type"
             outlined
             dense
             class="q-mb-md"
           />
 
-          <q-input
+          <q-select
             v-model="dialogForm.valueStorage"
+            :options="valueStorageOptions"
             label="Value Storage"
             outlined
             dense
@@ -450,7 +456,7 @@ function openTagValues(tag: Tag) {
 
           <q-input
             v-model.number="dialogForm.deviceId"
-            label="Device ID"
+            label="Device ID (0 for none)"
             type="number"
             outlined
             dense

@@ -19,6 +19,7 @@ import (
 // IPMA sends most numbers as strings ("12.3") and a few as numbers, so those fields are `any`
 // and converted with parseNumber.
 
+// IPMALocationRecord is a place of locations.json
 type IPMALocationRecord struct {
 	IDAreaAviso   string `json:"idAreaAviso"`
 	GlobalIDLocal int    `json:"globalIdLocal"`
@@ -28,6 +29,7 @@ type IPMALocationRecord struct {
 	Local         string `json:"local"`
 }
 
+// IPMAAggregateRecord is a forecast period of aggregate/<place>.json
 type IPMAAggregateRecord struct {
 	DataPrev               string `json:"dataPrev"`
 	DataUpdate             string `json:"dataUpdate"`
@@ -42,6 +44,7 @@ type IPMAAggregateRecord struct {
 	TMin                   any    `json:"tMin"`
 }
 
+// IPMADailyForecast is one day of the forecast the API sends
 type IPMADailyForecast struct {
 	Date                     string   `json:"date"`
 	TemperatureMin           *float64 `json:"temperatureMin"`
@@ -51,6 +54,7 @@ type IPMADailyForecast struct {
 	WindDirection            *string  `json:"windDirection"`
 }
 
+// IPMAHourlyForecastEntry is one period of the next 24 hours
 type IPMAHourlyForecastEntry struct {
 	Time                     string   `json:"time"`
 	PeriodHours              int      `json:"periodHours"`
@@ -61,12 +65,14 @@ type IPMAHourlyForecastEntry struct {
 	WeatherTypeID            int      `json:"weatherTypeId"`
 }
 
+// IPMAHourlyForecast is the next 24 hours
 type IPMAHourlyForecast struct {
 	Entries        []IPMAHourlyForecastEntry `json:"entries"`
 	TemperatureMin *float64                  `json:"temperatureMin"`
 	TemperatureMax *float64                  `json:"temperatureMax"`
 }
 
+// IPMAWeatherLocation is the place of the forecast
 type IPMAWeatherLocation struct {
 	District      string  `json:"district"`
 	Local         string  `json:"local"`
@@ -76,6 +82,7 @@ type IPMAWeatherLocation struct {
 	IDAreaAviso   string  `json:"idAreaAviso"`
 }
 
+// IPMAWeatherForecast is the answer of the weather route
 type IPMAWeatherForecast struct {
 	SourceURL   string              `json:"sourceUrl"`
 	Location    IPMAWeatherLocation `json:"location"`
@@ -97,6 +104,7 @@ type WeatherIPMAManager struct {
 	refreshJob  *schedule.Job
 }
 
+// NewWeatherIPMAManager builds the manager; an empty url is the default place
 func NewWeatherIPMAManager(http *httpclient.Client, sourceURL string) *WeatherIPMAManager {
 	if sourceURL == "" {
 		sourceURL = defaultIPMASourceURL
@@ -104,6 +112,7 @@ func NewWeatherIPMAManager(http *httpclient.Client, sourceURL string) *WeatherIP
 	return &WeatherIPMAManager{http: http, sourceURL: sourceURL}
 }
 
+// Start fetches the forecast now and then every hour
 func (manager *WeatherIPMAManager) Start() error {
 	slog.Info("weather: starting", "source", manager.sourceURL)
 	job, err := schedule.New("0 * * * *", manager.refresh)
@@ -111,12 +120,13 @@ func (manager *WeatherIPMAManager) Start() error {
 		return err
 	}
 	manager.refreshJob = job
-	go manager.refresh()
+	go job.Run()
 	return nil
 }
 
+// Stop ends the refreshes and forgets the forecast
 func (manager *WeatherIPMAManager) Stop() {
-	manager.refreshJob.Cancel()
+	manager.refreshJob.Stop()
 	manager.refreshJob = nil
 	manager.setWeatherData(nil)
 }
@@ -134,8 +144,8 @@ func (manager *WeatherIPMAManager) setWeatherData(weatherData *IPMAWeatherForeca
 	manager.weatherData = weatherData
 }
 
-func (manager *WeatherIPMAManager) refresh() {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func (manager *WeatherIPMAManager) refresh(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	weatherData, err := manager.fetch(ctx)
 	if err != nil {

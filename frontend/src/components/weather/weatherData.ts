@@ -1,3 +1,4 @@
+import { hourOf } from '../../utils';
 import { temperatureColor } from '../temperature/temperatureData';
 
 // Outdoor temperatures: blue at 8° or below, grey at 16°, orange from 24°.
@@ -10,6 +11,6 @@ export function weatherColor(temp: number) {
 
 // Night is 21:00 to 06:59.
 export function isNight(time: Date) {
-  const hour = time.getHours();
+  const hour = hourOf(time);
   return hour >= 21 || hour <= 6;
 }

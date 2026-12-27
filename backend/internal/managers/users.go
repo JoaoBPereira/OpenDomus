@@ -10,10 +10,12 @@ import (
 	"od/internal/postgres"
 )
 
+// UsersManager checks and creates the users of the web apps
 type UsersManager struct {
 	db *postgres.DB
 }
 
+// NewUsersManager builds the manager
 func NewUsersManager(db *postgres.DB) *UsersManager {
 	return &UsersManager{db: db}
 }
@@ -24,6 +26,7 @@ type userRow struct {
 	Role         string `db:"role"`
 }
 
+// Register creates a user with a hashed password
 func (manager *UsersManager) Register(ctx context.Context, username string, password string, role string) error {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {

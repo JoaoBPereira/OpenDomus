@@ -19,7 +19,7 @@ const columns: any[] = [
     name: 'tagId',
     label: 'Tag ID',
     align: 'left',
-    field: 'tag_Id',
+    field: 'tagId',
     sortable: true,
   },
   {

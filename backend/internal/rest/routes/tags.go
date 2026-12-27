@@ -21,8 +21,8 @@ func (h *Handlers) registerTags(mux *http.ServeMux) {
 		SendJSON(response, http.StatusOK, tags)
 	}))
 
-	HandleFunc(mux, "POST /tags", h.auth.Middleware(func(response http.ResponseWriter, request *http.Request) {
-		var body TagCreateSchema
+	HandleFunc(mux, "POST /tags", h.auth.Admin(func(response http.ResponseWriter, request *http.Request) {
+		var body TagBody
 		if err := ParseBody(request, &body); err != nil {
 			SendMessage(response, http.StatusBadRequest, "Invalid request body: "+err.Error())
 			return
@@ -40,12 +40,12 @@ func (h *Handlers) registerTags(mux *http.ServeMux) {
 		SendJSON(response, http.StatusCreated, tag)
 	}))
 
-	HandleFunc(mux, "PUT /tags/{id}", h.auth.Middleware(func(response http.ResponseWriter, request *http.Request) {
+	HandleFunc(mux, "PUT /tags/{id}", h.auth.Admin(func(response http.ResponseWriter, request *http.Request) {
 		id, ok := ParseIDParam(response, request, "id")
 		if !ok {
 			return
 		}
-		var body TagUpdateSchema
+		var body TagBody
 		if err := ParseBody(request, &body); err != nil {
 			SendMessage(response, http.StatusBadRequest, "Invalid request body: "+err.Error())
 			return

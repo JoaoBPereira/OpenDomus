@@ -1,9 +1,13 @@
 package rest
 
 import (
+	"bytes"
+	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
+	"time"
 
 	"od/internal/rest/routes"
 )
@@ -17,7 +21,7 @@ func Recover() Middleware {
 		return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 			defer func() {
 				if recovered := recover(); recovered != nil {
-					slog.Error("unhandled panic in handler", "path", request.URL.Path, "panic", recovered)
+					slog.Error("unhandled panic in handler", "route", request.Pattern, "panic", recovered)
 					routes.SendMessage(response, http.StatusInternalServerError, "Internal server error")
 				}
 			}()
@@ -48,13 +52,35 @@ func Helmet() Middleware {
 	}
 }
 
-// BodyLimit rejects request bodies larger than maxBytes
-func BodyLimit(maxBytes int64) Middleware {
+// Body reads the whole request body before the handler runs: one larger than maxBytes is 413, and one
+// that does not arrive within timeout is given up. The server has no ReadTimeout, which would also
+// end the long answers of /mcp.
+func Body(maxBytes int64, timeout time.Duration) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-			if request.Body != nil {
-				request.Body = http.MaxBytesReader(response, request.Body, maxBytes)
+			if request.Body == nil || request.Body == http.NoBody {
+				next.ServeHTTP(response, request)
+				return
 			}
+			connection := http.NewResponseController(response)
+			connection.SetReadDeadline(time.Now().Add(timeout))
+			body, err := io.ReadAll(http.MaxBytesReader(response, request.Body, maxBytes))
+			if err != nil {
+				// the deadline stays: the server may still read the rest of the body before it closes
+				response.Header().Set("Connection", "close")
+			}
+
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				routes.SendMessage(response, http.StatusRequestEntityTooLarge, "The request body is too large.")
+				return
+			}
+			if err != nil {
+				routes.SendMessage(response, http.StatusBadRequest, "The request body could not be read.")
+				return
+			}
+			connection.SetReadDeadline(time.Time{})
+			request.Body = io.NopCloser(bytes.NewReader(body))
 			next.ServeHTTP(response, request)
 		})
 	}

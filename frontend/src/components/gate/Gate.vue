@@ -1,124 +1,47 @@
 <script setup lang="ts">
-  import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+  import { computed, nextTick, ref, watch } from 'vue';
 
-  import { getLatestTagValueFloat, getTagValueFloat } from '../../services/api';
-  import Modal from '../ui/Modal.vue';
-  import { formatDate, formatDateTime } from '../../utils';
+  import StateHistory from '../ui/StateHistory.vue';
+  import { latestFloat, liveTags } from '../../composables/liveData';
+  import { EMPTY, formatDateTime } from '../../utils';
   import { TAG_GATE } from '../../constants/tagIds';
 
-  const gateOpen = ref<{ value: number; timestamp: string }>();
+  const gate = computed(() => latestFloat(TAG_GATE));
+  const offline = liveTags.failed;
   // Transitions are enabled only after the first reading, so the page doesn't load with the gate swinging.
   const animated = ref(false);
-  const openTempDialog = ref(false);
-  const dialogTitle = ref<string | undefined>();
-  const lineData = ref<Array<{ value: number; date: Date }>>([]);
-  const timeRange = ref(24);
-  const currentTagId = ref('');
+  const historyOpen = ref(false);
 
-  let intervalId: number | undefined;
-
-  const TZ = 'Europe/Lisbon';
-  const dayKey = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: TZ });
-
-  const timelineGroups = computed(() => {
-    const today = new Date();
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const todayKey = dayKey(today);
-    const yesterdayKey = dayKey(yesterday);
-
-    const groups: Array<{ key: string; label: string; items: Array<{ value: number; date: Date }> }> = [];
-    [...lineData.value]
-      .sort((a, b) => b.date.getTime() - a.date.getTime())
-      .forEach((item) => {
-        const key = dayKey(item.date);
-        let group = groups[groups.length - 1];
-        if (!group || group.key !== key) {
-          const dateLabel = formatDate(item.date);
-          const prefix = key === todayKey ? 'Today' : key === yesterdayKey ? 'Yesterday' : item.date.toLocaleDateString('en-US', { timeZone: TZ, weekday: 'long' });
-          group = { key, label: `${prefix} · ${dateLabel}`, items: [] };
-          groups.push(group);
-        }
-        group.items.push(item);
-      });
-    return groups;
-  });
-
-  const formatTime = (d: Date) => d.toLocaleTimeString('en-US', { timeZone: TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
-
-  const isOpen = computed(() => gateOpen.value !== undefined && gateOpen.value.value !== 0);
+  const isOpen = computed(() => gate.value !== undefined && gate.value.value !== 0);
   const statusText = computed(() => {
-    if (!gateOpen.value) return '\u2014';
+    if (offline.value) return 'Offline';
+    if (!gate.value) return EMPTY;
     return isOpen.value ? 'Open' : 'Closed';
   });
   const lastChange = computed(() => {
-    if (!gateOpen.value) return 'Gate';
-    return `Gate ${statusText.value.toLowerCase()} since ${formatDateTime(new Date(gateOpen.value.timestamp))}`;
+    if (!gate.value) return offline.value ? 'Gate offline' : 'Gate';
+    return `Gate ${offline.value ? 'offline, last seen ' : ''}${isOpen.value ? 'open' : 'closed'} since ${formatDateTime(new Date(gate.value.time))}`;
   });
 
-  const fetchData = () => {
-    getLatestTagValueFloat(TAG_GATE).then(async (json) => {
-      gateOpen.value = { value: json.value, timestamp: json.timestamp ?? json.time };
-      if (!animated.value) {
-        await nextTick();
-        requestAnimationFrame(() => {
-          animated.value = true;
-        });
-      }
-    });
-  };
-
-  const openDialog = (tagId: string, title: string) => {
-    currentTagId.value = tagId;
-    fetchChartData(tagId, title, timeRange.value);
-    dialogTitle.value = title;
-    openTempDialog.value = true;
-  };
-
-  const fetchChartData = async (tagId: string, title: string, hours: number) => {
-    const tempValues: Array<{ value: number; date: Date }> = [];
-    const now = new Date();
-    const hoursPrevious = new Date();
-    hoursPrevious.setHours(hoursPrevious.getHours() - hours);
-
-    const json = await getTagValueFloat(tagId, hoursPrevious.toISOString(), now.toISOString());
-    if (json.length > 0) {
-      json.forEach((element) => {
-        tempValues.push({ value: element.value, date: new Date(element.time) });
+  const stopWaiting = watch(
+    gate,
+    async (value) => {
+      if (!value) return;
+      await nextTick();
+      requestAnimationFrame(() => {
+        animated.value = true;
+        stopWaiting();
       });
-    }
-    lineData.value = tempValues;
+    },
+    { immediate: true },
+  );
 
-    if (tempValues.length > 0) {
-      dialogTitle.value = `${title} - Last Update: ${formatDateTime(tempValues[tempValues.length - 1].date)}`;
-    }
-  };
-
-  const handleTimeRangeChange = () => {
-    if (currentTagId.value) {
-      fetchChartData(currentTagId.value, dialogTitle.value?.split(' - ')[0] || 'Gate', timeRange.value);
-    }
-  };
-
-  const closeDialog = () => {
-    openTempDialog.value = false;
-  };
-
-  onMounted(() => {
-    fetchData();
-    intervalId = window.setInterval(fetchData, 10000);
-  });
-
-  onBeforeUnmount(() => {
-    if (intervalId) {
-      clearInterval(intervalId);
-    }
-  });
+  const describeState = (value: number) => ({ title: `Door \u2192 ${value === 0 ? 'Closed' : 'Open'}`, subtitle: 'Gate Sensor' });
 </script>
 
 <template>
   <div class="gateMain">
-    <button type="button" class="gateCard" :class="{ open: isOpen, animated }" :title="lastChange" :aria-label="`${lastChange}. Show gate history`" @click="openDialog(TAG_GATE.toString(), 'Gate')">
+    <button type="button" class="gateCard" :class="{ open: isOpen, animated, staleCard: offline }" :title="lastChange" :aria-label="`${lastChange}. Show gate history`" @click="historyOpen = true">
       <h2>Gate</h2>
 
       <span class="display">
@@ -157,123 +80,23 @@
       </span>
     </button>
 
-    <Modal :open="openTempDialog" :title="dialogTitle" @close="closeDialog">
-      <div class="gate-modal-body">
-        <div style="padding-left: 1vw">
-          <label class="gate-select-label">
-            Time Range
-            <select v-model.number="timeRange" @change="handleTimeRangeChange" class="gate-select">
-              <option :value="24">24 Hours</option>
-              <option :value="48">48 Hours</option>
-              <option :value="168">7 Days</option>
-              <option :value="720">1 Month</option>
-            </select>
-          </label>
-        </div>
-        <div class="timeline">
-          <div v-for="group in timelineGroups" :key="group.key" class="timeline-group">
-            <div class="timeline-day">{{ group.label }}</div>
-            <div v-for="item in group.items" :key="item.date.toISOString()" class="timeline-item">
-              <div class="timeline-time">{{ formatTime(item.date) }}</div>
-              <div class="timeline-marker">
-                <div class="timeline-icon" :class="item.value === 0 ? 'closed' : 'open'"><span /></div>
-              </div>
-              <div class="timeline-content">
-                <div class="timeline-title">Door &rarr; {{ item.value === 0 ? 'Closed' : 'Open' }}</div>
-                <div class="timeline-subtitle">Gate Sensor</div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </Modal>
+    <StateHistory :open="historyOpen" title="Gate" :tag-id="TAG_GATE" :describe="describeState" @close="historyOpen = false">
+      <template #icon="{ value }"><span class="historyIcon" :class="value === 0 ? 'closed' : 'open'" /></template>
+    </StateHistory>
   </div>
 </template>
 
 <style lang="scss" scoped>
-  .gate-select-label {
-    display: inline-flex;
-    flex-direction: column;
-    gap: 6px;
-    color: #ffffff;
-    font-size: 0.85rem;
-  }
-
-  .gate-select {
-    background: #111111;
-    color: #ffffff;
-    border: 1px solid #444444;
-    border-radius: 4px;
-    padding: 6px 8px;
-  }
-
-  .gate-modal-body {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-  }
-
-  .timeline {
-    flex: 1;
-    min-height: 0;
-    padding: 12px 1vw;
-    color: #ffffff;
-    overflow-y: auto;
-  }
-
-  .timeline-group {
-    margin-bottom: 16px;
-  }
-
-  .timeline-day {
-    font-size: 0.95rem;
-    color: #dddddd;
-    margin-bottom: 12px;
-  }
-
-  .timeline-item {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    position: relative;
-    min-height: 56px;
-  }
-
-  .timeline-time {
-    width: 90px;
-    text-align: right;
-    font-size: 0.8rem;
-    color: #aaaaaa;
-    padding-top: 10px;
-  }
-
-  .timeline-marker {
-    position: relative;
-    display: flex;
-    justify-content: center;
-    width: 36px;
-    align-self: stretch;
-  }
-
-  .timeline-item:not(:last-child) .timeline-marker::after {
-    content: '';
-    position: absolute;
-    top: 36px;
-    bottom: 0;
-    left: 50%;
-    width: 1px;
-    background: #444444;
-  }
-
-  .timeline-icon {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
+  .historyIcon {
     display: flex;
     align-items: center;
     justify-content: center;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
 
-    span {
+    &::before {
+      content: '';
       width: 14px;
       height: 14px;
       box-sizing: border-box;
@@ -282,7 +105,7 @@
     &.closed {
       background: #3a3a3a;
 
-      span {
+      &::before {
         background: #d0d0d0;
       }
     }
@@ -290,29 +113,13 @@
     &.open {
       background: #4a3d10;
 
-      span {
+      &::before {
         border: 2px solid #f5c518;
       }
     }
   }
 
-  .timeline-content {
-    padding-top: 4px;
-  }
-
-  .timeline-title {
-    font-size: 0.95rem;
-  }
-
-  .timeline-subtitle {
-    font-size: 0.75rem;
-    color: #aaaaaa;
-    margin-top: 2px;
-  }
-
   // ── Gate card ─────────────────────────────────────────────────────────
-  $card-bg: #101013;
-  $text: #f4f4f8;
   $closed: #6b9bff;
   $closed-lamp: #b3c0ff;
   $open: #f0a04b;

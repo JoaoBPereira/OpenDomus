@@ -1,76 +1,81 @@
 <script setup lang="ts">
-  import { computed, onMounted, onUnmounted, ref } from 'vue'
-  import { useRouter } from 'vue-router'
+  import { computed, onMounted, ref } from 'vue';
+  import { useRouter } from 'vue-router';
 
-  import { login as apiLogin } from '../services/api'
-  import { clearJwt, getJwt, isJwtExpired } from '../utils'
+  import { usePolling } from '../composables/usePolling';
+  import { login as apiLogin } from '../services/api';
+  import { clearJwt, formatTime, getJwt, isJwtExpired, TIME_ZONE } from '../utils';
 
-  const router = useRouter()
+  const router = useRouter();
 
-  const username = ref('')
-  const password = ref('')
-  const showPassword = ref(false)
-  const keepSignedIn = ref(false)
-  const loading = ref(false)
-  const checking = ref(true)
-  const error = ref<string | null>(null)
+  const username = ref('');
+  const password = ref('');
+  const showPassword = ref(false);
+  const keepSignedIn = ref(false);
+  const loading = ref(false);
+  const checking = ref(true);
+  const error = ref<string | null>(null);
 
-  const now = ref(new Date())
-  let clockTimer: ReturnType<typeof setInterval> | undefined
+  const now = ref(new Date());
+  usePolling(() => (now.value = new Date()), 1000);
 
-  const clockTime = computed(() => now.value.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }))
+  const clockTime = computed(() => formatTime(now.value));
   const clockDate = computed(() => {
-    const weekday = now.value.toLocaleDateString('en-GB', { weekday: 'long' })
-    const dayMonth = now.value.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-    return `${weekday} · ${dayMonth}`
-  })
+    const weekday = now.value.toLocaleDateString('en-GB', { timeZone: TIME_ZONE, weekday: 'long' });
+    const dayMonth = now.value.toLocaleDateString('en-GB', { timeZone: TIME_ZONE, day: 'numeric', month: 'short' });
+    return `${weekday} · ${dayMonth}`;
+  });
 
-  const handleSubmit = async () => {
-    loading.value = true
-    error.value = null
-
-    try {
-      const response = await apiLogin(username.value, password.value)
-      if (!response.ok) {
-        throw new Error('Login failed. Please check your credentials.')
-      }
-
-      const data = await response.json()
-      if (!data.token) {
-        throw new Error('No authentication token received')
-      }
-
-      clearJwt()
-      const storage = keepSignedIn.value ? localStorage : sessionStorage
-      storage.setItem('jwt', data.token)
-      router.push('/main')
-    } catch (err) {
-      console.error('Login error:', err)
-      error.value = err instanceof Error ? err.message : 'An unknown error occurred'
-    } finally {
-      loading.value = false
-    }
+  function loginError(status: number) {
+    if (status === 401) return 'Login failed. Please check your credentials.';
+    if (status === 429) return 'Too many login attempts. Please try again later.';
+    return `The server could not sign you in (error ${status}). Please try again later.`;
   }
 
-  onMounted(() => {
-    clockTimer = setInterval(() => (now.value = new Date()), 1000)
+  const handleSubmit = async () => {
+    loading.value = true;
+    error.value = null;
 
-    const oldJWT = getJwt()
+    try {
+      const response = await apiLogin(username.value, password.value).catch(() => {
+        throw new Error('The server cannot be reached. Please try again later.');
+      });
+      if (!response.ok) {
+        throw new Error(loginError(response.status));
+      }
+
+      const data = await response.json();
+      if (!data.token) {
+        throw new Error('No authentication token received');
+      }
+
+      clearJwt();
+      const storage = keepSignedIn.value ? localStorage : sessionStorage;
+      storage.setItem('jwt', data.token);
+      void router.push('/main');
+    } catch (err) {
+      console.error('Login error:', err);
+      error.value = err instanceof Error ? err.message : 'An unknown error occurred';
+    } finally {
+      loading.value = false;
+    }
+  };
+
+  onMounted(() => {
+    const oldJWT = getJwt();
     if (oldJWT && !isJwtExpired(oldJWT)) {
-      router.push('/main')
-      return
+      void router.push('/main');
+      return;
     }
 
     if (oldJWT && isJwtExpired(oldJWT)) {
-      clearJwt()
+      clearJwt();
     }
 
     setTimeout(() => {
-      checking.value = false
-    }, 500)
-  })
-
-  onUnmounted(() => clearInterval(clockTimer))
+      checking.value = false;
+    }, 500);
+  });
 </script>
 
 <template>
@@ -140,7 +145,6 @@
   $card: #101114;
   $input: #16181c;
   $border: #25272d;
-  $muted: #8c93a6;
   $mono: 'JetBrains Mono', 'Fira Code', Consolas, 'Courier New', monospace;
 
   .login-page {
@@ -152,10 +156,7 @@
     box-sizing: border-box;
     font-family: $mono;
     color: #e6e8ee;
-    background:
-      radial-gradient(circle at 15% 10%, rgba($teal, 0.07), transparent 40%),
-      radial-gradient(circle at 90% 85%, rgba(226, 140, 60, 0.06), transparent 35%),
-      $background;
+    background: radial-gradient(circle at 15% 10%, rgba($teal, 0.07), transparent 40%), radial-gradient(circle at 90% 85%, rgba(226, 140, 60, 0.06), transparent 35%), $background;
   }
 
   .login-content {
@@ -192,7 +193,7 @@
     padding: 36px;
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
 
-    @media (max-width: 600px) {
+    @include mobile {
       padding: 24px;
     }
   }

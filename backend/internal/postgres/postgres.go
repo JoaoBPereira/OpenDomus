@@ -18,6 +18,7 @@ import (
 // QueryTimeout is the longest a single query may take, so a hung database cannot hang the application
 const QueryTimeout = 30 * time.Second
 
+// DB is the connection pool
 type DB struct {
 	pool *pgxpool.Pool
 }
@@ -32,32 +33,13 @@ func Connect(ctx context.Context, cfg config.Database) (*DB, error) {
 	return &DB{pool: pool}, nil
 }
 
+// Close waits for the running queries and closes the connections
 func (db *DB) Close() {
 	db.pool.Close()
 }
 
 func withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, QueryTimeout)
-}
-
-// Query runs a SELECT (or a statement with RETURNING) and returns every row as a map of column
-// name to value. A NULL column is nil in the map; an empty result is an empty slice, not nil.
-func (db *DB) Query(ctx context.Context, sql string, args ...any) ([]map[string]any, error) {
-	ctx, cancel := withTimeout(ctx)
-	defer cancel()
-
-	rows, err := db.pool.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, err
-	}
-	result, err := pgx.CollectRows(rows, pgx.RowToMap)
-	if err != nil {
-		return nil, err
-	}
-	if result == nil {
-		result = []map[string]any{}
-	}
-	return result, nil
 }
 
 // QueryInto runs a query and scans every row into the slice of structs that target points to
@@ -133,6 +115,13 @@ func (db *DB) Exec(ctx context.Context, sql string, args ...any) (int64, error) 
 		return 0, err
 	}
 	return commandTag.RowsAffected(), nil
+}
+
+// InTx runs the function in a transaction: an error undoes everything it did
+func (db *DB) InTx(ctx context.Context, timeout time.Duration, run func(ctx context.Context, tx pgx.Tx) error) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error { return run(ctx, tx) })
 }
 
 // CountRow receives the result of "SELECT COUNT(*) AS total ..."

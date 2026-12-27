@@ -32,11 +32,6 @@ export async function getDevices() {
   return res.data as Device[];
 }
 
-export async function reloadDevices() {
-  const res = await api.post('/devices/reload', {});
-  return res.data;
-}
-
 export async function createDevice(device: Omit<Device, 'id'>) {
   const res = await api.post('/devices', { device: device });
   return res.data as Device;
@@ -77,11 +72,6 @@ export async function getTags() {
   return res.data as Tag[];
 }
 
-export async function reloadTags() {
-  const res = await api.post('/tags/reload', {});
-  return res.data;
-}
-
 export async function createTag(tag: Omit<Tag, 'id' | 'deviceName' | 'devicePeriodicity'>) {
   const res = await api.post('/tags', { tag: tag });
   return res.data as Tag;
@@ -119,10 +109,8 @@ export default {
   login,
   validateJWT,
   getDevices,
-  reloadDevices,
   updateDevice,
   getTags,
-  reloadTags,
   updateTag,
   getLogs,
   restartServer,

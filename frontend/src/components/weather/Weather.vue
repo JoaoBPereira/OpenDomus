@@ -1,37 +1,44 @@
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+  import { computed, ref } from 'vue';
 
   import WeatherIcon from './WeatherIcon.vue';
   import { isNight, weatherColor } from './weatherData';
+  import { usePolling } from '../../composables/usePolling';
   import { getWeather, type WeatherResponse } from '../../services/api';
+  import { dayKey, formatTime } from '../../utils';
 
   const HOURS = 24;
   const DAYS = 10;
 
   const weatherData = ref<WeatherResponse | null>(null);
-  const isLoading = ref(true);
-  const errorMessage = ref('');
+  const failed = ref(false);
 
-  let intervalId: number | undefined;
+  const REFRESH = 60 * 60 * 1000;
+  let loadedAt = 0;
 
-  const fetchWeather = async () => {
+  // Hourly, but a failed refresh keeps the forecast on screen and is tried again every minute.
+  usePolling(async () => {
+    if (Date.now() - loadedAt < REFRESH) return;
     try {
       weatherData.value = await getWeather();
-      errorMessage.value = '';
-    } catch {
-      errorMessage.value = 'Failed to load weather forecast.';
-    } finally {
-      isLoading.value = false;
+      loadedAt = Date.now();
+      failed.value = false;
+    } catch (error) {
+      console.error('Error loading the weather:', error);
+      failed.value = true;
     }
-  };
+  }, 60 * 1000);
+
+  // The forecast hours are UTC, without saying so.
+  const parseTime = (time: string) => Date.parse(/(Z|[+-]\d\d:\d\d)$/.test(time) ? time : `${time}Z`);
 
   // ── Hourly ────────────────────────────────────────────────────────────
   // Starts at the latest forecast hour that isn't in the future, shown as "NOW".
   const hours = computed(() => {
-    const entries = [...(weatherData.value?.hourly24?.entries ?? [])].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+    const entries = [...(weatherData.value?.hourly24?.entries ?? [])].sort((a, b) => parseTime(a.time) - parseTime(b.time));
     if (!entries.length) return [];
 
-    const firstFuture = entries.findIndex((entry) => Date.parse(entry.time) > Date.now());
+    const firstFuture = entries.findIndex((entry) => parseTime(entry.time) > Date.now());
     const start = firstFuture === -1 ? Math.max(0, entries.length - HOURS) : Math.max(0, firstFuture - 1);
     const shown = entries.slice(start, start + HOURS);
 
@@ -40,9 +47,9 @@
     const span = Math.max(Math.max(...temps) - low, 4);
 
     return shown.map((entry, index) => {
-      const time = new Date(entry.time);
+      const time = new Date(parseTime(entry.time));
       const temp = Math.round(entry.temperature);
-      const label = index === 0 ? 'Now' : time.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+      const label = index === 0 ? 'Now' : formatTime(time);
       return {
         key: entry.time,
         label,
@@ -106,7 +113,7 @@
 
     const low = Math.min(...list.map((day) => day.temperatureMin));
     const span = Math.max(Math.max(...list.map((day) => day.temperatureMax)) - low, 1);
-    const today = new Date().toLocaleDateString('en-CA');
+    const today = dayKey(new Date());
 
     return list.map((day) => {
       const dateKey = day.date.slice(0, 10);
@@ -130,17 +137,6 @@
       };
     });
   });
-
-  onMounted(() => {
-    fetchWeather();
-    intervalId = window.setInterval(fetchWeather, 60 * 60 * 1000);
-  });
-
-  onBeforeUnmount(() => {
-    if (intervalId) {
-      clearInterval(intervalId);
-    }
-  });
 </script>
 
 <template>
@@ -154,8 +150,7 @@
         </span>
       </header>
 
-      <div v-if="isLoading" class="state">Loading weather...</div>
-      <div v-else-if="errorMessage" class="state error">{{ errorMessage }}</div>
+      <div v-if="!weatherData" class="state" :class="{ error: failed }">{{ failed ? 'Failed to load weather forecast.' : 'Loading weather...' }}</div>
 
       <template v-else>
         <div class="hourly">
@@ -207,11 +202,7 @@
 </template>
 
 <style lang="scss" scoped>
-  $card-bg: #101013;
   $panel-bg: #16171c;
-  $track: #1f2027;
-  $text: #f4f4f8;
-  $muted: #8c93a6;
 
   // ── Card ──────────────────────────────────────────────────────────────
   // Fills its container's height. Everything inside is sized in cqh (a share of

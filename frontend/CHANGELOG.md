@@ -60,8 +60,26 @@ All notable changes to the frontend dashboard are listed here.
 - **Boiler** layout tweaks: column widths and the position of the flow−return difference.
 - **Power section** spacing: the gap above the Devices panel now applies on phones only.
 
+- **API changes** (this version needs the backend of the same version):
+  - Empty lists arrive as `[]`, and a tag without a value as `null` instead of `0` in 1970. Cards show a dash, and are left out of averages and totals, until the first value.
+  - The car's location history is requested with `timestampBegin` / `timestampEnd`, like the other ranges.
+  - The admin sign-in lasts 7 days instead of 30.
+
 ### Fixed
 
+- Energy cards refresh today, this week and this month every 5 minutes, and the finished periods when the day changes, instead of only when the page loads. They show a dash until their values load.
+- One request every 10 seconds brings the latest value of every tag for all the cards, instead of one request per value. Phones no longer load the weather and energy cards they do not show.
+- Undoing the thermostat's change of the current hour sets the target back before removing its automation, so a failure no longer leaves the changed target with nothing to end it.
+- Requests end after 35 seconds, so one that hangs no longer stops a card from updating.
+- Charts open at once with "Loading...", and a slow answer no longer replaces the chart, history or minute opened after it. The device chart's title shows its newest reading instead of its oldest.
+- The gate, boiler and car turn grey and say Offline when the server does not answer. A failed weather refresh keeps the last forecast, and one failed energy period no longer stops the others.
+- The login page loads without the dashboard and its charts, about 44 kB instead of 220 kB. It tells a wrong password from too many attempts, a server error and a server that cannot be reached. User names with special characters no longer return to the login page.
+- Times and days are those of Lisbon in every card, wherever the browser is. The hours of the weather forecast, which are UTC, are no longer one hour behind in summer.
+- The digital font comes with the app instead of from fonts.cdnfonts.com, so it also works without internet.
+- An empty history no longer breaks the boiler history and the device chart; charts and histories say when they fail to load.
+- One device, boiler tag or energy tag that fails no longer stops the others from updating.
+- Costs show 0 instead of `NaN` when `config.json` has no `priceKwh`.
+- Dialogs close with Escape, keep the keyboard focus inside and give it back on close. The boiler history uses 24-hour times, like the gate's.
 - The Devices "Unknown" share showed the known devices' share instead of its own.
 - The per-minute breakdown pop-up no longer counts the house total as one of the devices, so its percentages add up to 100%.
 

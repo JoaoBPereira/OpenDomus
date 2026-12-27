@@ -56,9 +56,9 @@ Clicking a device shows its kWh and cost for today, yesterday, this and last wee
 
 - **Devices** – Shelly (1, EM, Plug S, Plus/Gen3 Plug S, Plug M Gen3), NOUS A1T,
   SNZB-02D (via MQTT), EcoForest heat pump, Rohan Air (Tuya), Renault cars (MyRenault),
-  Yeelight, Starlight ST1820 thermostat. Add your own by implementing one Go type in `backend/internal/devices/`.
+  Starlight ST1820 thermostat. Add your own by implementing one Go type in `backend/internal/devices/`.
 - **Tags** – every reading (temperature, power, boolean, GPS location) is a tag value
-  with history. Phones and sensors can push values through a simple API-key URL.
+  with history. Phones and sensors can push values with an API key.
 - **Automations** – a node graph: triggers (cron or one-time timer, sunrise/sunset, tag value
   thresholds), gates (and, or, condition, delayed check) and actions (turn a device
   on/off, HTTP call, WhatsApp message).
@@ -67,7 +67,8 @@ Clicking a device shows its kWh and cost for today, yesterday, this and last wee
 - **Back office** (`backoffice/`) – manage devices, tags and users, browse tag history,
   read the logs, and edit automations in a drag-and-drop flow editor.
 - **MCP server** – `/mcp` exposes devices and tag history to AI assistants
-  (`list_devices`, `list_tags`, `get_tag_latest_value`, `get_tag_history`, ...).
+  (`list_devices`, `list_tags`, `get_tag_latest_value`, `get_tag_history`, ...). Off until
+  `MCP_AUTH_TOKEN` is set.
 - **Alerts** – WhatsApp notifications through callmebot.
 
 ## Layout
@@ -104,7 +105,7 @@ and `PRICE_KWH` in `.env`, so the same image works for any API URL without rebui
 Each part has its own README with details. In short, with PostgreSQL running:
 
 ```sh
-cp .env.example backend/.env && cd backend && go run ./cmd/od   # API on :4000
+cp .env.example .env && cd backend && go run ./cmd/od   # API on :4000
 cd frontend   && npm install && npm run dev                   # dashboard on :3007
 cd backoffice && npm install && npm run dev                   # back office, opens the browser
 ```
@@ -118,7 +119,7 @@ uses `http://localhost:4000/`.
 
 All settings are environment variables, documented in [`.env.example`](.env.example).
 Required: `JWT_SECRET`, `DB_HOST`, `DB_NAME`, `DB_USER`. Set `LATITUDE` and `LONGITUDE`
-for sunrise/sunset automations.
+for sunrise/sunset automations, and `TZ` when the house is not in Lisbon time.
 
 ## License
 

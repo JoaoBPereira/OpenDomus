@@ -1,48 +1,34 @@
 <script setup lang="ts">
-  import { onBeforeUnmount, onMounted, ref } from 'vue';
+  import { computed, ref } from 'vue';
 
   import Boiler from '../boiler/Boiler.vue';
   import TemperatureFloor from './TemperatureFloor.vue';
   import TemperatureHotWater from './TemperatureHotWater.vue';
   import TemperatureOutside from './TemperatureOutside.vue';
-  import { firstRooms, groundRooms, loadTemperature, type TemperatureReadings } from './temperatureData';
-  import { TAG_TEMP_HOT_WATER, TAG_TEMP_OUTSIDE } from '../../constants/tagIds';
+  import { firstRooms, groundRooms, HISTORY_SPAN, readTemperature, type TemperatureReadings } from './temperatureData';
+  import { latestFloat, liveTags } from '../../composables/liveData';
+  import { usePolling } from '../../composables/usePolling';
+  import { getTagValueFloat, type TagValueFloat } from '../../services/api';
+  import { TAG_BOILER_WATER_TEMP, TAG_TEMP_HOT_WATER, TAG_TEMP_OUTSIDE } from '../../constants/tagIds';
 
-  const readings = ref<TemperatureReadings>({});
-  const allRooms = [...groundRooms, ...firstRooms];
-  const roomSensorIds = allRooms.flatMap((room) => (room.tagId ? [room.tagId] : []));
-  const sensorIds = [...new Set([...roomSensorIds, TAG_TEMP_OUTSIDE, TAG_TEMP_HOT_WATER])];
+  const roomSensorIds = [...groundRooms, ...firstRooms].flatMap((room) => (room.tagId ? [room.tagId] : []));
+  const sensorIds = [...new Set([...roomSensorIds, TAG_TEMP_OUTSIDE, TAG_TEMP_HOT_WATER, TAG_BOILER_WATER_TEMP])];
 
-  let intervalId: number | undefined;
-  let fetching = false;
-  let disposed = false;
+  // The last hour of each sensor; null when it failed to load.
+  const histories = ref<Record<number, TagValueFloat[] | null>>({});
 
-  const fetchData = async () => {
-    if (fetching) return;
-    fetching = true;
-    try {
-      const now = Date.now();
-      await Promise.all(
-        sensorIds.map(async (tagId) => {
-          const reading = await loadTemperature(tagId, now);
-          if (!disposed) readings.value[tagId] = reading;
-        }),
-      );
-    } finally {
-      fetching = false;
-    }
-  };
+  usePolling(async () => {
+    const now = Date.now();
+    const range: [string, string] = [new Date(now - HISTORY_SPAN).toISOString(), new Date(now).toISOString()];
+    const results = await Promise.allSettled(sensorIds.map((tagId) => getTagValueFloat(tagId, ...range)));
+    histories.value = Object.fromEntries(results.map((result, index) => [sensorIds[index], result.status === 'fulfilled' ? result.value : null]));
+  }, 60000);
 
-  onMounted(() => {
-    fetchData();
-    intervalId = window.setInterval(fetchData, 60000);
-  });
-
-  onBeforeUnmount(() => {
-    disposed = true;
-    if (intervalId) {
-      clearInterval(intervalId);
-    }
+  const readings = computed<TemperatureReadings>(() => {
+    if (liveTags.failed.value) return Object.fromEntries(sensorIds.map((tagId) => [tagId, { error: 'Temperature unavailable. Retrying.' }]));
+    if (!liveTags.data.value) return {};
+    const now = liveTags.requestedAt.value;
+    return Object.fromEntries(sensorIds.map((tagId) => [tagId, readTemperature(latestFloat(tagId), histories.value[tagId], now)]));
   });
 </script>
 
@@ -58,7 +44,7 @@
       <TemperatureOutside :reading="readings[TAG_TEMP_OUTSIDE]" />
     </div>
     <div class="temperatureBoiler">
-      <Boiler />
+      <Boiler :reading="readings[TAG_BOILER_WATER_TEMP]" />
     </div>
     <div class="temperatureHotWater">
       <TemperatureHotWater :reading="readings[TAG_TEMP_HOT_WATER]" />

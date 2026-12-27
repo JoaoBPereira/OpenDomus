@@ -9,10 +9,12 @@ type TagValueBoolean struct {
 	Value bool      `json:"value" db:"value"`
 }
 
+// NewTagValueBoolean builds a value of the tag
 func NewTagValueBoolean(tagID int, at time.Time, value bool) *TagValueBoolean {
 	return &TagValueBoolean{TagID: tagID, Time: at, Value: value}
 }
 
+// GetTime implements TagValue
 func (tagValue *TagValueBoolean) GetTime() time.Time {
 	return tagValue.Time
 }

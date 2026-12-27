@@ -17,10 +17,9 @@ type RohanAir struct {
 	tuyaKey string
 }
 
+// NewRohanAir builds the device and starts reading it
 func NewRohanAir(deps Deps, fields models.DeviceFields, tuyaID string, tuyaKey string) (*RohanAir, error) {
 	device := &RohanAir{DeviceFields: fields, tuyaID: tuyaID, tuyaKey: tuyaKey}
-	device.Type = "Rohan Air"
-	device.Enabled = true
 	device.init(deps, fields.ID)
 	if err := device.start(fields.Periodicity, device.poll); err != nil {
 		return nil, err
@@ -28,18 +27,14 @@ func NewRohanAir(deps Deps, fields models.DeviceFields, tuyaID string, tuyaKey s
 	return device, nil
 }
 
-func (device *RohanAir) Stop() {
-	device.stop()
-}
-
 func (device *RohanAir) poll(ctx context.Context) {
 	tuya := NewTuya(device.tuyaID, device.tuyaKey)
 	// When the device url holds the IP, Find() skips the UDP discovery
 	tuya.IP = device.URL
 
-	err := tuya.Find()
+	err := tuya.Find(ctx)
 	if err == nil {
-		err = tuya.Connect()
+		err = tuya.Connect(ctx)
 	}
 	if err != nil {
 		slog.Error("rohan air: connection failed", "device", device.Name, "host", device.URL, "err", err)
@@ -51,7 +46,7 @@ func (device *RohanAir) poll(ctx context.Context) {
 		if tag.Type != "humidity" {
 			continue
 		}
-		raw, err := tuya.Get(3) // data point 3 is the humidity
+		raw, err := tuya.Get(ctx, 3) // data point 3 is the humidity
 		if err != nil {
 			slog.Error("rohan air: reading the humidity failed", "device", device.Name, "host", device.URL, "err", err)
 			return

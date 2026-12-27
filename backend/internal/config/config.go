@@ -12,6 +12,7 @@ import (
 	"strings"
 )
 
+// Database is the PostgreSQL connection
 type Database struct {
 	Host     string
 	Port     string
@@ -31,6 +32,7 @@ func (d Database) URL(name string) string {
 	return u.String()
 }
 
+// Renault is the MyRenault account
 type Renault struct {
 	Username       string
 	Password       string
@@ -39,17 +41,19 @@ type Renault struct {
 	KamereonAPIKey string // empty: the public key of the MyRenault app
 }
 
+// WhatsApp is the callmebot account that sends the messages
 type WhatsApp struct {
 	Phone  string
 	APIKey string
 }
 
+// Config is every setting of the application
 type Config struct {
 	Port          string
 	CORSOrigins   []string // empty: every origin is allowed
 	JWTSecret     string
 	AdminPassword string // used once, to create the admin user when it does not exist
-	MCPAuthToken  string // empty: /mcp needs no token
+	MCPAuthToken  string // empty: /mcp is not served
 
 	SaveTagValueAPIKey string
 	LocationPostAPIKey string
@@ -126,18 +130,6 @@ func env(name string, fallback string) string {
 		return value
 	}
 	return fallback
-}
-
-func envInt(name string, fallback int) (int, error) {
-	value := strings.TrimSpace(os.Getenv(name))
-	if value == "" {
-		return fallback, nil
-	}
-	parsed, err := strconv.Atoi(value)
-	if err != nil {
-		return fallback, fmt.Errorf("%s must be a number, got %q", name, value)
-	}
-	return parsed, nil
 }
 
 // envFloat reads an optional number between min and max; empty is 0

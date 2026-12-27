@@ -41,6 +41,7 @@ type st1820Component struct {
 
 const st1820TargetID = 202 // number:202
 
+// ErrTargetOutOfRange is returned by SetTargetTemperature for a temperature the thermostat does not take
 var ErrTargetOutOfRange = errors.New("target temperature out of range")
 
 // refreshDelay is the wait between setting the target temperature and reading the tags again
@@ -52,18 +53,14 @@ type ST1820 struct {
 	poller
 }
 
+// NewST1820 builds the device and starts reading it
 func NewST1820(deps Deps, fields models.DeviceFields) (*ST1820, error) {
 	device := &ST1820{DeviceFields: fields}
-	device.Type = "Starlight ST1820"
 	device.init(deps, fields.ID)
 	if err := device.start(fields.Periodicity, device.poll); err != nil {
 		return nil, err
 	}
 	return device, nil
-}
-
-func (device *ST1820) Stop() {
-	device.stop()
 }
 
 // call runs an RPC method of the thermostat and decodes its answer into result, when there is one
@@ -101,7 +98,7 @@ func (device *ST1820) poll(ctx context.Context) {
 		slog.Error("st1820: reading the components failed", "device", device.Name, "host", device.URL, "err", err)
 		return
 	}
-	slog.Info("st1820: components", "device", device.Name, "host", device.URL, "components", components)
+	slog.Debug("st1820: components", "device", device.Name, "host", device.URL, "components", components)
 
 	now := time.Now()
 	for _, tag := range device.tags {
@@ -111,6 +108,28 @@ func (device *ST1820) poll(ctx context.Context) {
 		}
 		device.record(ctx, tag, value, now)
 	}
+}
+
+// SetsTarget reports whether the node is an HTTP request that sets the target temperature of this
+// thermostat and does nothing else. The body has to be exactly the one below, so that no other JSON
+// the thermostat would read differently gets through.
+func (device *ST1820) SetsTarget(node models.AutomationNode) bool {
+	type numberSet struct {
+		ID    int     `json:"id"`
+		Value float64 `json:"value"`
+	}
+	var body numberSet
+	if json.Unmarshal([]byte(node.Body), &body) != nil {
+		return false
+	}
+	expected, err := json.Marshal(numberSet{ID: st1820TargetID, Value: body.Value})
+	for name, value := range node.Headers {
+		if name != "Content-Type" || value != "application/json" {
+			return false
+		}
+	}
+	return err == nil && node.Body == string(expected) && node.Type == models.NodeHTTP && node.At == nil &&
+		node.Method == "POST" && node.URL == "http://"+device.URL+"/rpc/Number.Set"
 }
 
 // SetTargetTemperature sets the target temperature of the thermostat. It also saves the tag, which
@@ -130,11 +149,7 @@ func (device *ST1820) SetTargetTemperature(ctx context.Context, temperature floa
 		return err
 	}
 	slog.Info("st1820: target temperature set", "device", device.Name, "host", device.URL, "temperature", temperature)
-	time.AfterFunc(refreshDelay, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
-		defer cancel()
-		device.poll(ctx)
-	})
+	time.AfterFunc(refreshDelay, device.job.Run) // does nothing once the device is stopped
 
 	for _, tag := range device.tags {
 		if tag.Type != "targetTemperature" {

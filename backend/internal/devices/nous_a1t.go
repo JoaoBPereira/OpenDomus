@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -14,8 +15,8 @@ import (
 type tasmotaStatus8 struct {
 	StatusSNS struct {
 		ENERGY *struct {
-			Power float64 `json:"Power"`
-			Total float64 `json:"Total"`
+			Power *float64 `json:"Power"`
+			Total *float64 `json:"Total"`
 		} `json:"ENERGY"`
 	} `json:"StatusSNS"`
 }
@@ -27,38 +28,24 @@ type tasmotaPower struct {
 
 // NousA1T is a Nous A1T plug running the Tasmota firmware
 type NousA1T struct {
-	models.PowerDeviceFields
+	models.DeviceFields
 	poller
 }
 
+// NewNousA1T builds the device and starts reading it
 func NewNousA1T(deps Deps, fields models.DeviceFields) (*NousA1T, error) {
-	device := &NousA1T{PowerDeviceFields: models.PowerDeviceFields{DeviceFields: fields}}
-	device.Type = "NOUS A1T"
-	device.Enabled = true
+	device := &NousA1T{DeviceFields: fields}
 	device.init(deps, fields.ID)
-	device.SetPowerTags(device.tags)
 	if err := device.start(fields.Periodicity, device.poll); err != nil {
 		return nil, err
 	}
 	return device, nil
 }
 
-func (device *NousA1T) Stop() {
-	device.stop()
-}
-
 func (device *NousA1T) poll(ctx context.Context) {
 	// Status 8 gives power, total energy and sensor data
-	body, _, err := device.deps.HTTP.Get(ctx, "http://"+device.URL+"/cm?cmnd=Status%208")
-	if err != nil {
-		slog.Error("nous a1t: status request failed", "device", device.Name, "host", device.URL, "err", err)
-		return
-	}
-	slog.Info("nous a1t: status", "device", device.Name, "host", device.URL, "body", string(body))
-
 	var status tasmotaStatus8
-	if err := json.Unmarshal(body, &status); err != nil {
-		slog.Error("nous a1t: invalid status answer", "device", device.Name, "host", device.URL, "err", err)
+	if !device.readJSON(ctx, device.Fields(), "/cm?cmnd=Status%208", &status) {
 		return
 	}
 	energy := status.StatusSNS.ENERGY
@@ -71,19 +58,24 @@ func (device *NousA1T) poll(ctx context.Context) {
 	for _, tag := range device.tags {
 		switch tag.Type {
 		case "currentPower":
-			device.record(ctx, tag, energy.Power, now)
+			if power, found := meterReading(energy.Power); found {
+				device.record(ctx, tag, power, now)
+			}
 		case "totalPower":
-			device.record(ctx, tag, energy.Total, now)
+			if total, found := totalReading(energy.Total); found {
+				device.record(ctx, tag, total, now)
+			}
 		}
 	}
 }
 
+// RelayOn implements models.PowerDevice
 func (device *NousA1T) RelayOn(ctx context.Context) (bool, error) {
 	body, _, err := device.deps.HTTP.Get(ctx, "http://"+device.URL+"/cm?cmnd=Power")
 	if err != nil {
 		return false, err
 	}
-	slog.Info("nous a1t: relay status", "device", device.Name, "host", device.URL, "body", string(body))
+	slog.Debug("nous a1t: relay status", "device", device.Name, "host", device.URL, "body", string(body))
 
 	var power tasmotaPower
 	if err := json.Unmarshal(body, &power); err != nil || power.POWER == "" {
@@ -92,19 +84,21 @@ func (device *NousA1T) RelayOn(ctx context.Context) (bool, error) {
 	return strings.EqualFold(power.POWER, "ON"), nil
 }
 
-func (device *NousA1T) TurnOn(ctx context.Context) {
-	device.switchRelay(ctx, "On")
+// TurnOn implements models.PowerDevice
+func (device *NousA1T) TurnOn(ctx context.Context) error {
+	return device.switchRelay(ctx, "On")
 }
 
-func (device *NousA1T) TurnOff(ctx context.Context) {
-	device.switchRelay(ctx, "Off")
+// TurnOff implements models.PowerDevice
+func (device *NousA1T) TurnOff(ctx context.Context) error {
+	return device.switchRelay(ctx, "Off")
 }
 
-func (device *NousA1T) switchRelay(ctx context.Context, state string) {
+func (device *NousA1T) switchRelay(ctx context.Context, state string) error {
 	body, _, err := device.deps.HTTP.Get(ctx, "http://"+device.URL+"/cm?cmnd=Power%20"+state)
 	if err != nil {
-		slog.Error("nous a1t: switching the relay failed", "device", device.Name, "host", device.URL, "state", state, "err", err)
-		return
+		return fmt.Errorf("switching the relay %s: %w", state, err)
 	}
 	slog.Info("nous a1t: relay switched", "device", device.Name, "host", device.URL, "state", state, "body", string(body))
+	return nil
 }

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-  import { computed, inject } from 'vue';
+  import { inject } from 'vue';
   import { openChartKey } from '../../composables/useOpenChart';
-  import { formatDateTime } from '../../utils';
+  import { useTemperatureCard } from '../../composables/useTemperatureCard';
   import { TAG_TEMP_OUTSIDE } from '../../constants/tagIds';
-  import { formatDelta, temperatureTone, type TemperatureReading } from './temperatureData';
+  import type { TemperatureReading } from './temperatureData';
 
   const props = defineProps<{
     reading?: TemperatureReading;
@@ -11,41 +11,10 @@
 
   const openChart = inject(openChartKey)!;
 
-  const EMPTY = '\u2014';
   const MIN_TEMP = 0;
   const MAX_TEMP = 40;
 
-  const value = computed(() => (props.reading?.error ? undefined : props.reading?.value));
-  const temperature = computed(() => (value.value === undefined ? EMPTY : value.value.toFixed(1)));
-  const delta = computed(() => formatDelta(props.reading?.delta));
-  const trend = computed(() => {
-    const change = props.reading?.delta ?? 0;
-    return { warming: change > 0, cooling: change < 0 };
-  });
-  const style = computed(() => (value.value === undefined ? {} : { backgroundColor: temperatureTone(value.value, MIN_TEMP, MAX_TEMP) }));
-
-  const status = computed(() => {
-    const reading = props.reading;
-    if (!reading) return 'Loading';
-    if (reading.error) return 'Unavailable';
-    if (reading.stale) return 'Stale reading';
-    if (reading.historyError) return 'History unavailable';
-    return '';
-  });
-
-  const description = computed(() => {
-    const reading = props.reading;
-    return [
-      'Outside',
-      value.value !== undefined ? `${temperature.value} degrees Celsius` : status.value,
-      `Last hour: ${delta.value}`,
-      reading?.timestamp ? `Updated ${formatDateTime(reading.timestamp)}` : '',
-      reading?.error ?? reading?.historyError ?? '',
-      reading?.stale ? 'Reading is more than 24 hours old' : '',
-    ]
-      .filter(Boolean)
-      .join('. ');
-  });
+  const { value, temperature, delta, trend, style, status, description } = useTemperatureCard(() => props.reading, 'Outside', MIN_TEMP, MAX_TEMP);
 
   function onClick() {
     openChart(TAG_TEMP_OUTSIDE, 'Outside', 0, 50);
@@ -65,8 +34,6 @@
   </button>
 </template>
 <style lang="scss" scoped>
-  $card-bg: #101013;
-  $text: #f4f4f8;
   $muted: #a8b2c6;
   $warm: #e2ac69;
   $cool: #a0b8ec;

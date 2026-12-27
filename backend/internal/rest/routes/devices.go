@@ -32,12 +32,12 @@ func (h *Handlers) registerDevices(mux *http.ServeMux) {
 		SendJSON(response, http.StatusOK, devices)
 	}))
 
-	HandleFunc(mux, "PUT /devices/{id}", h.auth.Middleware(func(response http.ResponseWriter, request *http.Request) {
+	HandleFunc(mux, "PUT /devices/{id}", h.auth.Admin(func(response http.ResponseWriter, request *http.Request) {
 		id, ok := ParseIDParam(response, request, "id")
 		if !ok {
 			return
 		}
-		var body DeviceUpdateSchema
+		var body DeviceBody
 		if err := ParseBody(request, &body); err != nil {
 			SendMessage(response, http.StatusBadRequest, "Invalid request body: "+err.Error())
 			return
@@ -55,8 +55,8 @@ func (h *Handlers) registerDevices(mux *http.ServeMux) {
 		SendJSON(response, http.StatusOK, device)
 	}))
 
-	HandleFunc(mux, "POST /devices", h.auth.Middleware(func(response http.ResponseWriter, request *http.Request) {
-		var body DeviceCreateSchema
+	HandleFunc(mux, "POST /devices", h.auth.Admin(func(response http.ResponseWriter, request *http.Request) {
+		var body DeviceBody
 		if err := ParseBody(request, &body); err != nil {
 			SendMessage(response, http.StatusBadRequest, "Invalid request body: "+err.Error())
 			return

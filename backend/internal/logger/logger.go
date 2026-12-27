@@ -30,9 +30,21 @@ var (
 	currentLogFile  *os.File
 	currentFileDate string
 
-	databaseMutex sync.RWMutex
-	database      Execer
+	databaseMutex sync.RWMutex // held for reading while sending to the queue, so it is never closed under a sender
+	databaseQueue chan logRow  // nil: the records are not written to the database
+	databaseDone  chan struct{}
 )
+
+const (
+	databaseQueueSize = 1000
+	databaseDrainTime = 5 * time.Second
+)
+
+type logRow struct {
+	at      time.Time
+	level   string
+	message string
+}
 
 // minLevel is info, or debug when LOG_LEVEL=debug (e.g. the per-node automation decisions)
 var minLevel = slog.LevelInfo
@@ -45,21 +57,39 @@ func Setup() {
 	slog.SetDefault(slog.New(&handler{}))
 }
 
-// SetDatabase starts writing the records to the public.log table (nil stops it)
+// SetDatabase starts writing the records to the public.log table. nil stops it, after waiting a
+// moment for the records still in the queue.
 func SetDatabase(execer Execer) {
 	databaseMutex.Lock()
-	defer databaseMutex.Unlock()
-	database = execer
+	queue, done := databaseQueue, databaseDone
+	databaseQueue = nil
+	if execer != nil {
+		databaseQueue, databaseDone = make(chan logRow, databaseQueueSize), make(chan struct{})
+		go writeToDatabase(execer, databaseQueue, databaseDone)
+	}
+	databaseMutex.Unlock()
+
+	if queue == nil {
+		return
+	}
+	close(queue)
+	select {
+	case <-done:
+	case <-time.After(databaseDrainTime):
+		fmt.Fprintln(os.Stderr, "[logger] gave up saving the last logs to the database")
+	}
 }
 
 type handler struct {
 	attrs []slog.Attr
 }
 
+// Enabled implements slog.Handler
 func (h *handler) Enabled(_ context.Context, level slog.Level) bool {
 	return level >= minLevel
 }
 
+// Handle implements slog.Handler
 func (h *handler) Handle(_ context.Context, record slog.Record) error {
 	level := strings.ToLower(record.Level.String())
 	message := h.format(record)
@@ -68,14 +98,19 @@ func (h *handler) Handle(_ context.Context, record slog.Record) error {
 	writeToFile(level, message, record.Time)
 
 	databaseMutex.RLock()
-	execer := database
-	databaseMutex.RUnlock()
-	if execer != nil {
-		go writeToDatabase(execer, level, message)
+	defer databaseMutex.RUnlock()
+	if databaseQueue == nil {
+		return nil
+	}
+	select {
+	case databaseQueue <- logRow{at: record.Time, level: level, message: message}:
+	default: // the database is down or too slow; the console and the file have the record
+		fmt.Fprintln(os.Stderr, "[logger] queue full, a log was not saved to the database")
 	}
 	return nil
 }
 
+// WithAttrs implements slog.Handler
 func (h *handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	return &handler{attrs: append(slices.Clone(h.attrs), attrs...)}
 }
@@ -197,11 +232,15 @@ func deleteOldLogFiles() {
 	}
 }
 
-func writeToDatabase(execer Execer, level string, message string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := execer.Exec(ctx, "INSERT INTO log (date, level, message) VALUES (now(), $1, $2)", level, message); err != nil {
-		// Straight to stderr: logging this through slog would try the database again
-		fmt.Fprintln(os.Stderr, "[logger] failed to save log to database: "+err.Error())
+// writeToDatabase saves the records one after the other until the queue is closed
+func writeToDatabase(execer Execer, queue <-chan logRow, done chan<- struct{}) {
+	defer close(done)
+	for row := range queue {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if _, err := execer.Exec(ctx, "INSERT INTO log (date, level, message) VALUES ($1::timestamptz, $2, $3)", row.at, row.level, row.message); err != nil {
+			// Straight to stderr: logging this through slog would try the database again
+			fmt.Fprintln(os.Stderr, "[logger] failed to save log to database: "+err.Error())
+		}
+		cancel()
 	}
 }

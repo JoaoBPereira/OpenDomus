@@ -30,19 +30,14 @@ type EcoForest struct {
 	auth string // value of the Authorization: Basic header
 }
 
+// NewEcoForest builds the device and starts reading it
 func NewEcoForest(deps Deps, fields models.DeviceFields, auth string) (*EcoForest, error) {
 	device := &EcoForest{DeviceFields: fields, auth: auth}
-	device.Type = "EcoForest"
-	device.Enabled = true
 	device.init(deps, fields.ID)
 	if err := device.start(fields.Periodicity, device.poll); err != nil {
 		return nil, err
 	}
 	return device, nil
-}
-
-func (device *EcoForest) Stop() {
-	device.stop()
 }
 
 func (device *EcoForest) poll(ctx context.Context) {
@@ -53,6 +48,7 @@ func (device *EcoForest) poll(ctx context.Context) {
 			slog.Error("ecoforest: invalid tag config", "tag", tag.ID, "err", err)
 			continue
 		}
+		config.TagName = strings.TrimRight(strings.TrimSpace(config.TagName), "=")
 		tags = append(tags, ecoForestTag{tag: tag, config: config})
 	}
 
@@ -76,7 +72,7 @@ func (device *EcoForest) poll(ctx context.Context) {
 			continue
 		}
 		data := string(body)
-		slog.Info("ecoforest: answer", "device", device.Name, "host", device.URL, "operation", operation, "body", data)
+		slog.Debug("ecoforest: answer", "device", device.Name, "host", device.URL, "operation", operation, "body", data)
 		for _, item := range tags {
 			if item.config.OperationID.String() == operation {
 				device.readTag(ctx, data, item)
@@ -87,19 +83,19 @@ func (device *EcoForest) poll(ctx context.Context) {
 
 // readTag finds the "name=value" line of the tag in the answer of its operation
 func (device *EcoForest) readTag(ctx context.Context, data string, item ecoForestTag) {
-	for _, line := range strings.Split(data, "\n") {
-		if !strings.Contains(line, item.config.TagName) {
-			continue
-		}
-		_, text, found := strings.Cut(line, "=")
-		if !found {
+	// a line may hold more than one: "Bm=45.0; Bn=0000"
+	for _, pair := range strings.FieldsFunc(data, func(r rune) bool { return r == '\n' || r == ';' }) {
+		name, text, found := strings.Cut(pair, "=")
+		if !found || strings.TrimSpace(name) != item.config.TagName {
 			continue
 		}
 		value, err := parse.Float(text)
 		if err != nil {
-			slog.Error("ecoforest: value is not a number", "tag", item.tag.Name, "line", line)
-			continue
+			slog.Error("ecoforest: value is not a number", "tag", item.tag.Name, "line", pair)
+			return
 		}
 		device.record(ctx, item.tag, value, time.Now())
+		return
 	}
+	slog.Warn("ecoforest: name not in the answer", "tag", item.tag.Name, "name", item.config.TagName)
 }
